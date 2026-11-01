@@ -15,6 +15,7 @@ void WINAPI sleep1_detour(DWORD ms);
 int lockstep_h1(uint8_t *clk, void *worker, DWORD tid);
 int lockstep_h2(DWORD tid); /* paired first H2 only; bypass paths stay unscaled */
 void lockstep_init(void);
+void lockstep_menu_seen(void);
 typedef struct {
     uint64_t calls, owned; /* cumulative; writer reports ten-second deltas */
     uintptr_t mailbox; /* last argument at entry, including unowned calls */

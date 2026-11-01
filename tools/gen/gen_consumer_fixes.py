@@ -42,7 +42,7 @@ for ret,policy,core in outers:
   raise ValueError(f'nonunique/wrong helper target at {ret:x}')
  lines.append(f'    {{"outer {ret:x}", "{pattern}", {policy}, {core}}},')
 lines+=['};','static const cf_patch cf_patches[] = {']
-for name,at,off,kind in [('X leaf',0x42dde4,0,0),('inline e7050d',0xe7050d,0,1),('inline 117c051',0x117c02d,0x24,2),('input hold 29786a6',0x297869a,0xc,3),('float efafc',0xefb3e,0,4)]:
+for name,at,off,kind in [('X leaf',0x42dde4,0,0),('inline e7050d',0xe7050d,0,1),('inline 117c051',0x117c02d,0x24,2),('input hold 29786a6',0x297869a,0xc,3),('float efafc',0xefb3e,0,4),('menu repeat',0x134988e,0,5),('menu repeat B5',0x19d25a0,0,6)]:
  lines.append(f'    {{"{name}", "{sig(at,max(20,off+12))}", {off}, {kind}}},')
 lines+=['};','']
 Path(sys.argv[2]).write_text('\n'.join(lines))

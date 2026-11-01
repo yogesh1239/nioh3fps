@@ -173,14 +173,20 @@ static DWORD WINAPI init_thread(LPVOID arg)
         if (GetTickCount()-start>=15u*60*1000) { passive("clock object still null after 15 min"); return 0; } Sleep(50);
     }
     g_gate_tls=TlsAlloc();
-    if (g_gate_tls>=64) { passive("no inline native TLS slot (0..63); cannot guard re-entrancy"); return 0; }
+    if (g_gate_tls==TLS_OUT_OF_INDEXES) {
+        DWORD error=GetLastError();
+        snprintf(why,sizeof why,"native TLS allocation failed (Windows error=%lu)",(unsigned long)error);
+        passive(why); return 0;
+    }
+    log_printf("TLS: slot=%lu storage=%s",(unsigned long)g_gate_tls,
+               g_gate_tls<NATIVE_TLS_INLINE ? "inline" : "expanded");
     sp.p1_host_unwind=host_unwind(g_resolved.hook[A_P1],why,sizeof why);
     sp.p2_host_unwind=host_unwind(g_resolved.hook[A_P2],why,sizeof why);
     if (!sp.p1_host_unwind || !sp.p2_host_unwind) { passive(why); return 0; }
     sp.alloc=alloc_near(g_base,2*STUB_PAGE); if (!sp.alloc) { passive("no nearby stub pages"); return 0; }
     sp.p1_return=g_resolved.hook[A_P1]+16; sp.p2_return=g_resolved.hook[A_P2]+17;
     if (stubs_build(&sp,&g_stubs,why,sizeof why)) { passive(why); return 0; }
-    stubs_s2l(&sp,&g_stubs,g_resolved.req,g_resolved.eff,g_gate_tls);
+    stubs_s2l(&sp,&g_stubs,g_resolved.req,g_resolved.eff,g_gate_tls,&g_gate_tls_failed);
     if (!finalize(sp.alloc,g_stubs.table,g_stubs.count)) { passive("stub protection/unwind registration failed"); return 0; }
     hooks_init_state();
     MH_STATUS st=MH_Initialize(); if (st!=MH_OK) { passive(MH_StatusToString(st)); return 0; }

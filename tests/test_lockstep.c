@@ -568,7 +568,10 @@ int main(int argc,char **argv)
     stubs_params sp={alloc,0,0,ui,ui};
     CHECK(!stubs_build(&sp,&g_stubs,why,sizeof why));
     VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
-    g_gate_tls=TlsAlloc(); CHECK(g_gate_tls<64);
+    DWORD owned[64]; unsigned nowned=0;
+    g_gate_tls=TlsAlloc();
+    if (argc>2) while (g_gate_tls<NATIVE_TLS_INLINE) { owned[nowned++]=g_gate_tls; g_gate_tls=TlsAlloc(); }
+    CHECK(g_gate_tls!=TLS_OUT_OF_INDEXES);
     g_qpc_fn=(void *)render_qpc;
     g_cfg.lockstep=1; g_cfg.fc=(factor_cfg){TM_RAW,8,.2,.5,2,0};
     g_resolved.fps=8; g_resolved.actual_fps=12; g_resolved.req=16; g_resolved.eff=20;
@@ -590,6 +593,14 @@ int main(int argc,char **argv)
     CHECK(g_hb_ring[0].flags==4 && g_hb_ring[0].frame_no==7);
     for (int j=0;j<370;j++) { tick(); now+=1000; }
     CHECK(g_l3_tick && g_expected_mailbox==(uintptr_t)mailbox && fabs(seen_r1-1)<1e-6);
+    /* Keep held menu navigation on native timing for its whole duration. */
+    for (int j=0;j<720;j++) {
+        SetLastError(1234); lockstep_menu_seen(); CHECK(GetLastError()==1234);
+        now+=1000; tick(); CHECK(!g_l3_tick && seen_r1==1 && seen_r2==1);
+    }
+    for (int j=0;j<238;j++) { now+=1000; tick(); CHECK(!g_l3_tick); }
+    now+=1000; tick();
+    CHECK(g_l3_tick);
     /* Exercise the real H1 guarded read, edge logs and native P1/P2 paths. */
     online_ptr=0; now+=1000; tick(); CHECK(g_l3_tick && !online_disarm_logs);
     online_ptr=(uintptr_t)online_obj;
@@ -621,7 +632,8 @@ int main(int argc,char **argv)
     arrival=now+400; tick(); /* no banked heartbeat: native help must advance it */
     CHECK(fabs(seen_r1-1.4)<1e-6 && fabs(seen_r2-1.4)<1e-6);
     int got_wait=0;
-    for (unsigned j=0;j<nrec;j++) if (recs[j].type==RT_GATE_END && fabs(recs[j].dt-400.0/120000)<1e-12) got_wait++;
+    for (uint64_t j=nrec>4096 ? nrec-4096 : 0;j<nrec;j++)
+        if (recs[j%4096].type==RT_GATE_END && fabs(recs[j%4096].dt-400.0/120000)<1e-12) got_wait++;
     CHECK(got_wait==1);
     float r2_before=*g_stubs.r2;
     *g_stubs.ovl_h2=1; overlap_check=1;
@@ -630,7 +642,7 @@ int main(int argc,char **argv)
     CHECK(g_ovl_h2_total==1 && *g_stubs.r2==r2_before && gate_tls_get()==0);
     LONG64 h1_before=g_frame;
     CHECK(frame_detour(NULL,worker,NULL,NULL)==23); /* vtable path without H1 */
-    CHECK(g_frame==h1_before && seen_r2==1 && recs[nrec-2].type==RT_BYPASS);
+    CHECK(g_frame==h1_before && seen_r2==1 && recs[(nrec-2)%4096].type==RT_BYPASS);
     now+=1000; tick(); CHECK(seen_r1==1 && seen_r2==1 && !g_l3_tick);
     g_toggle=0; now+=1000; tick(); CHECK(seen_r1==1 && seen_r2==1 && !g_l3_tick);
     g_toggle=1; now+=1000; emit=1; tick(); CHECK(seen_r1==1 && seen_r2==1); /* bootstrap/reset */
@@ -738,5 +750,7 @@ int main(int argc,char **argv)
     take_hitch_tests();
     publish_diagnostic_tests();
     xell_latch_tests();
+    TlsFree(g_gate_tls);
+    for (unsigned i=0;i<nowned;i++) TlsFree(owned[i]);
     printf("%d checks, %d failures\nTEST_LOCKSTEP: %s\n",checks,fail,fail ? "FAIL" : "PASS"); return fail ? 1 : 0;
 }

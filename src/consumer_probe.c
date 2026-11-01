@@ -35,7 +35,7 @@ static gov_event gov_ring[GOV_EVENTS];
 static uint64_t gov_write,gov_read,gov_lost,gov_counts[3][CP_STATES];
 void *cp_fps_tramp,*cp_ph_tramp,*cp_phstep_tramp;
 extern void cp_fps_entry(void),cp_ph_entry(void),cp_phstep_entry(void),cp_mid_leaf(void);
-extern void cf_fps_entry(void),cf_mid_leaf(void),cf_x_entry(void);
+extern void cf_fps_entry(void),cf_mid_leaf(void),cf_x_entry(void),cf_menu_leaf(void);
 static unsigned state(void)
 {
     return __atomic_load_n(&tick_state,__ATOMIC_RELAXED);
@@ -257,6 +257,10 @@ static int fix_armed(cf_tick tick)
     /* TLS matches P1/P2 on re-entrant/overlapping native calls. */
     return g_consumers_ready && tick.armed && g_l3_tick && gate_tls_get()!=1;
 }
+void consumer_menu_seen(void)
+{
+    if (g_consumers_ready && gate_tls_get()!=1) lockstep_menu_seen();
+}
 static int effective_fps(uintptr_t ret,uintptr_t outer,int native,cf_tick tick)
 {
     if (!fix_armed(tick) || native!=120) return native;
@@ -358,7 +362,7 @@ int consumer_fix_install(uint8_t *image,size_t size)
             if (relative(c->match,3,7)!=g_clock_global || u32(c->match+16)!=g_resolved.eff) c->match=0;
         }
         c->active=c->match && (i==0 ? entry(c,(void *)cf_x_entry,&x_tramp) :
-            place_mid_at(image,size,c,cf_patches[i].name,i,(void *)cf_mid_leaf));
+            place_mid_at(image,size,c,cf_patches[i].name,i,i>=5 ? (void *)cf_menu_leaf : (void *)cf_mid_leaf));
         if (!c->active) ok=0;
         log_printf("STATUS: %s S2C-F core %s",c->active ? "PLACED" : "PASSIVE",cf_patches[i].name);
     }

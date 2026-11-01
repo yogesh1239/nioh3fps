@@ -131,10 +131,11 @@ int stubs_build(const stubs_params *p, stubs_layout *o, char *err, size_t errlen
 
 /* Rebuild S2L bodies with decoded fields and native TLS re-entrancy guards.
    The original builder is retained for the S1 regression/unwind tests. */
-void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t eff, DWORD tls)
+void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t eff, DWORD tls,
+               const volatile LONG *tls_failed)
 {
     for (int k=0;k<2;k++) {
-        uint8_t *s=p->alloc+(k ? 0x400 : 0x300); int n=0, ni=0, skip120=-1, skipgate;
+        uint8_t *s=p->alloc+(k ? 0x400 : 0x300); int n=0, ni=0, skip120=-1, skipgate[3],nskip=0;
         int *ins=k ? o->p2_insn : o->p1_insn;
 #define EMIT(bytes,len) do { ins[ni++]=n; memcpy(s+n,bytes,len); n+=len; } while(0)
         if (!k) { EMIT("\xF3\x0F\x10\x97",4); put32(s+n,(int32_t)req); n+=4; }
@@ -143,12 +144,23 @@ void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t ef
             EMIT("\xF3\x48\x0F\x2A\xC0",5); EMIT("\xF3\x0F\x5E\xF8",4);
             EMIT("\x83\xF8\x78",3); EMIT("\x75\0",2); skip120=n-1;
         }
-        EMIT("\x65\x48\x8B\x04\x25\x30\0\0\0",9); /* mov rax,gs:[TEB] */
-        EMIT("\x48\x83\xB8",3); put32(s+n,(int32_t)(0x1480+8*tls)); n+=4; s[n++]=1;
-        EMIT("\x74\0",2); skipgate=n-1;
+        if (tls==TLS_OUT_OF_INDEXES || !tls_failed) {
+            EMIT("\xEB\0",2); skipgate[nskip++]=n-1;
+        } else {
+            EMIT("\x48\xB8",2); put64(s+n,(uintptr_t)tls_failed); n+=8;
+            EMIT("\x83\x38\0",3); EMIT("\x75\0",2); skipgate[nskip++]=n-1;
+            EMIT("\x65\x48\x8B\x04\x25\x30\0\0\0",9); /* mov rax,gs:[TEB] */
+            if (tls>=NATIVE_TLS_INLINE) {
+                EMIT("\x48\x8B\x80",3); put32(s+n,NATIVE_TLS_EXPANSION); n+=4;
+                EMIT("\x48\x85\xC0",3); EMIT("\x74\0",2); skipgate[nskip++]=n-1;
+            }
+            uint32_t disp=tls<NATIVE_TLS_INLINE ? NATIVE_TLS_SLOTS+8*tls : 8*(tls-NATIVE_TLS_INLINE);
+            EMIT("\x48\x83\xB8",3); put32(s+n,(int32_t)disp); n+=4; s[n++]=1;
+            EMIT("\x74\0",2); skipgate[nskip++]=n-1;
+        }
         EMIT(k ? "\xF3\x0F\x59\x3D" : "\xF3\x0F\x59\x15",4);
         put32(s+n,rel(s+n+4,k ? o->r2 : o->r1)); n+=4;
-        s[skipgate]=(uint8_t)(n-skipgate-1);
+        for (int j=0;j<nskip;j++) s[skipgate[j]]=(uint8_t)(n-skipgate[j]-1);
         if (k) s[skip120]=(uint8_t)(n-skip120-1);
         else { EMIT("\xF3\x0F\x11\x97",4); put32(s+n,(int32_t)eff); n+=4; }
         EMIT("\x48\xB8",2); put64(s+n,k ? p->p2_return : p->p1_return); n+=8;

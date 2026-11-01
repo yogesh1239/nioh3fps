@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <windows.h>
+#include "native_tls.h"
 
 #define STUB_PAGE 0x1000
 
@@ -55,4 +56,5 @@ int stubs_transform_unwind(const uint8_t *src, uint8_t *dst, size_t *len, char *
 /* Write both stubs, unwind copies and the function table; initialise page 2
    (r1 = r2 = 1.0, c60 = 60.0, counters 0). Does not change protection. */
 int stubs_build(const stubs_params *p, stubs_layout *out, char *err, size_t errlen);
-void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t eff, DWORD tls);
+void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t eff, DWORD tls,
+               const volatile LONG *tls_failed);

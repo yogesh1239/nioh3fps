@@ -320,3 +320,30 @@ can join the unknown-hot-caller guard's known set:
 - `0x5bc62d`: `E8 ?? ?? ?? ?? F3 41 0F 59 C1 4C 8D 45 D7` (1)
 - `0x2042093`: `E8 ?? ?? ?? ?? F3 0F 59 D0 48 8B CB` (1)
 - `0x3992de` (the only one seen live): its unarmed 40-190/s rate would otherwise trip the guard only if it persisted while armed.
+
+### Held-button menu repeat (GitHub #4)
+
+Equipment scrolling reproduces with identical 2.2-second Down holds: native
+scrolling advances normally, while armed lockstep advances only a couple of rows.
+The generic predicate `0x1349720` and the B5 specialization `0x55e000` (outlined
+body `0x19d2552`) require `int(100 * held_time) >= 1600` and exact divisibility
+by 400. Scaled input timers skip most of these exact values.
+
+Core mid-hooks at `0x134988e` and `0x19d25a0` observe held menu navigation
+without changing registers, flags or native repeat decisions. The update gate
+stays passive while navigation continues, and for two seconds afterwards, so
+input timers and menu animations both retain native timing. The observation
+continues while unarmed; recursive help-job calls are excluded. Gameplay timing
+recovers through the existing eligibility and baseline checks.
+
+A boundary-crossing repeat correction alone restored 15 repeats/s in a live
+four-second capture, but the user still observed stuttering and uneven frame
+times. It was removed in favour of preserving native menu timing. Consumer tests
+cover both hooks' register/flag preservation and unwind chains; integration tests
+cover sustained navigation, the two-second recovery hold and normal rearming.
+
+Live validation: the user confirmed smooth scrolling after testing both axes.
+During a 20-second read-only capture, all 1,923 held-navigation samples had the
+gate unarmed and native effective speed 1.0. Another 1,286 samples showed armed
+gameplay timing after navigation stopped; the two-second release hold stayed
+unarmed. The user accepted the scrolling and frame-time result.

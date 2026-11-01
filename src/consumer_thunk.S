@@ -70,6 +70,8 @@
 .elseif \id == -3
     call consumer_mid_factor
     movss %xmm0,24(%rsp)
+.elseif \id == -5
+    call consumer_menu_seen
 .else
     call consumer_probe_hit
 .endif
@@ -133,3 +135,4 @@ CP_THUNK cp_mid_leaf,-1,unused
 CP_THUNK cf_fps_entry,-2,unused
 CP_THUNK cf_mid_leaf,-3,unused
 CP_THUNK cf_x_entry,-4,unused
+CP_THUNK cf_menu_leaf,-5,unused

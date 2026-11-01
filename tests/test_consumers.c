@@ -16,6 +16,8 @@ void log_printf(const char *fmt,...)
     va_list args; va_start(args,fmt); vprintf(fmt,args); va_end(args); puts("");
 }
 volatile LONG g_toggle=1,g_l3_tick;
+static unsigned menu_calls;
+void lockstep_menu_seen(void) { menu_calls++; }
 static int test_tls;
 int gate_tls_get(void) { return test_tls; }
 uintptr_t g_clock_global;
@@ -40,6 +42,10 @@ FIX_MID_TEST(1)
 FIX_MID_TEST(2)
 FIX_MID_TEST(3)
 FIX_MID_TEST(4)
+void cf_test_menu5(void),cf_test_menu6(void);
+#define MENU_MID_TEST(n) __asm__(".text\n.globl cf_test_menu" #n "\n.seh_proc cf_test_menu" #n "\ncf_test_menu" #n ":\n.seh_endprologue\ncall cf_menu_leaf\n.byte 0xe9\n.long recorder-.-4\n.space 15\n.long " #n "\n.seh_endproc\n");
+MENU_MID_TEST(5)
+MENU_MID_TEST(6)
 static void fix_units(void)
 {
     uint8_t code[48]; memset(code,0xcc,sizeof code); code[0]=0xe8;
@@ -170,6 +176,17 @@ static void fix_thunks(void)
         CHECK(transparent("OFF fix helper",entries[i],0x12345678),"OFF native registers exact %u/%u",i,alignment);
         g_l3_tick=1; test_tls=1;
         CHECK(transparent("reentrant fix helper",entries[i],0x12345678),"TLS reentrant native exact %u/%u",i,alignment); test_tls=0;
+    }
+    void *menu_thunks[]={cf_test_menu5,cf_test_menu6};
+    for (unsigned alignment=0;alignment<2;alignment++) for (unsigned i=0;i<2;i++) {
+        g_misalign=(uint8_t)alignment; g_tf=0; unsigned before=menu_calls;
+        CHECK(transparent("menu helper",menu_thunks[i],0x12345678),"menu helper native registers exact %u/%u",i,alignment);
+        CHECK(menu_calls==before+1,"menu navigation observed %u/%u",i,alignment);
+        g_l3_tick=0;
+        CHECK(transparent("OFF menu helper",menu_thunks[i],0x12345678),"OFF menu native exact %u/%u",i,alignment);
+        CHECK(menu_calls==before+2,"menu navigation still observed while unarmed");
+        g_l3_tick=1; test_tls=1;
+        CHECK(transparent("reentrant menu helper",menu_thunks[i],0x12345678) && menu_calls==before+2,"TLS recursive menu excluded %u/%u",i,alignment); test_tls=0;
     }
     g_clock_global=saved_global; g_resolved.actual_fps=saved_offset;
     g_consumers_ready=0; g_l3_tick=0;

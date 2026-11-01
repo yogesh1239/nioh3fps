@@ -212,25 +212,28 @@ int main(int argc, char **argv)
                H[k].name, good, nins, neg_bad);
         CHECK(neg_bad > 0, "%s: negative control did not fail; test is not sensitive", H[k].name);
     }
-    /* v8 adds native TLS guards. Walk each actual new instruction as well. */
-    RtlDeleteFunctionTable(L.table);
-    VirtualProtect(alloc,STUB_PAGE,PAGE_READWRITE,&old);
-    stubs_s2l(&sp,&L,0x628,0x624,0);
-    VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
-    CHECK(RtlAddFunctionTable(L.table,L.count,(DWORD64)(uintptr_t)alloc),"register guarded stubs");
-    for (int k=0;k<2;k++) {
-        const uint8_t *stub=k ? L.p2_stub : L.p1_stub;
-        const int *ins=k ? L.p2_insn : L.p1_insn;
-        int nins=k ? L.p2_ninsn : L.p1_ninsn,okfe; char why[160];
-        DWORD64 body=(DWORD64)(uintptr_t)&g_stack[300],entry=body+H[k].frame_size;
-        DWORD64 refrip=(DWORD64)(uintptr_t)(ref+0x1000+k*0x1000+H[k].site_rva-H[k].host_begin);
-        regs_t rr=unwind_from(refrip,body,&okfe);
-        for (int j=0;j<nins;j++) {
-            regs_t got=unwind_from((DWORD64)(uintptr_t)(stub+ins[j]),body,&okfe);
-            CHECK(okfe && check_expected(&H[k],&got,entry,why,sizeof why) && !memcmp(&got,&rr,sizeof got),
-                  "S2L %s +%d: equals host unwind",H[k].name,ins[j]);
+    /* Walk every guard variant, including the last expanded slot and refusal. */
+    DWORD slots[]={0,64,1087,TLS_OUT_OF_INDEXES}; static volatile LONG tls_failed;
+    for (unsigned t=0;t<sizeof slots/sizeof *slots;t++) {
+        RtlDeleteFunctionTable(L.table);
+        VirtualProtect(alloc,STUB_PAGE,PAGE_READWRITE,&old);
+        stubs_s2l(&sp,&L,0x628,0x624,slots[t],&tls_failed);
+        VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
+        CHECK(RtlAddFunctionTable(L.table,L.count,(DWORD64)(uintptr_t)alloc),"register guarded stubs");
+        for (int k=0;k<2;k++) {
+            const uint8_t *stub=k ? L.p2_stub : L.p1_stub;
+            const int *ins=k ? L.p2_insn : L.p1_insn;
+            int nins=k ? L.p2_ninsn : L.p1_ninsn,okfe; char why[160];
+            DWORD64 body=(DWORD64)(uintptr_t)&g_stack[300],entry=body+H[k].frame_size;
+            DWORD64 refrip=(DWORD64)(uintptr_t)(ref+0x1000+k*0x1000+H[k].site_rva-H[k].host_begin);
+            regs_t rr=unwind_from(refrip,body,&okfe);
+            for (int j=0;j<nins;j++) {
+                regs_t got=unwind_from((DWORD64)(uintptr_t)(stub+ins[j]),body,&okfe);
+                CHECK(okfe && check_expected(&H[k],&got,entry,why,sizeof why) && !memcmp(&got,&rr,sizeof got),
+                      "S2L %s +%d: equals host unwind",H[k].name,ins[j]);
+            }
+            printf("S2L %s: all %d guarded stub instructions checked\n",H[k].name,nins);
         }
-        printf("S2L %s: all %d guarded stub instructions checked\n",H[k].name,nins);
     }
     printf("%d checks, %d failures\n", g_checks, g_fail);
     printf(g_fail ? "TEST_UNWIND: FAIL\n" : "TEST_UNWIND: PASS\n");

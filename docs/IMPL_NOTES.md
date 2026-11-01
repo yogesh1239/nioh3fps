@@ -167,3 +167,27 @@ Authority: `PLAN_v8_lockstep.md` sections 1, 2, 4 and 6, then `PLAN.md` v7.1, th
 - Real-leaf regressions cover a 150 ms latched-pair gap against a steady 95/s competitor already running for two seconds, and two such hitches starting 300 ms apart without relatching. Progress tests cover fixed-frame pooled packets, the zero-frame packet fallback, changing frames on a reused packet, and fixed-frame repeats forcing recovery from a previously healthy latch.
 
 - Validation: mingw32-make completed with zero compiler warnings; mingw32-make test passed all 11 native programs and both CSV comparisons (13 PASS / 0 FAIL), with 2,004,945 counted checks / 0 failures, including 75,723 lockstep integration checks. No game was launched; SteamLibrary and PLAN files were not modified.
+
+
+### Native TLS expansion (GitHub #2 and #5)
+
+- Startup accepts every index returned by TlsAlloc except TLS_OUT_OF_INDEXES.
+  The log records the slot number and inline/expanded storage; allocation failure
+  reports its Windows error separately.
+- C guards, the render heartbeat, and generated P1/P2 patches support expanded
+  slots. Windows initialises each thread's expansion array on its first write.
+  A render thread with no array still records heartbeats; timing patches with no
+  array retain native math.
+- Failed TLS writes log one STATUS: PASSIVE message and permanently disable
+  scaling for the session. C helpers and both assembly paths enforce the same
+  failure flag, preserving the game's last-error value.
+- Tests force real allocated slots 64, 65 and 1087, check fresh-thread storage
+  and isolation, inject allocation failure, and cover guarded arithmetic,
+  register preservation, branch targets and native unwind records. The full
+  lockstep integration test also runs with an expanded slot.
+
+- Validation: debug and release builds completed without warnings; the full
+  suite passed with inline and forced-expanded runs. Independent review found
+  no serious issues. The installed build started successfully with slot 52
+  (inline) and STATUS: ACTIVE. Slots 64, 65 and 1087 were exercised in tests,
+  not in the live game. Reporter-machine confirmation remains outstanding.

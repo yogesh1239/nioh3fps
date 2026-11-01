@@ -6,7 +6,7 @@
 #include "factor.h"
 #include "stubs.h"
 
-#define MOD_VERSION "0.3.0"
+#define MOD_VERSION "0.3.1"
 #ifndef BUILD_ID
 #define BUILD_ID "dev"
 #endif

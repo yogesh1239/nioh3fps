@@ -14,6 +14,13 @@ static volatile LONG last_h1_tid;
 static volatile LONG64 publish_calls, publish_owned, publish_pairs[4];
 static volatile uintptr_t publish_mailbox;
 static int64_t last_publish_warning;
+static volatile LONG64 menu_qpc;
+void lockstep_menu_seen(void)
+{
+    DWORD error=GetLastError();
+    InterlockedExchange64(&menu_qpc,qpc_now());
+    SetLastError(error);
+}
 static DWORD last_update_tid(void) { return (DWORD)__atomic_load_n(&last_h1_tid,__ATOMIC_ACQUIRE); }
 static uint64_t hb_read, xell_read;
 /* Selected matched xell events have their own stream: the physical take ring
@@ -45,6 +52,7 @@ void lockstep_init(void)
     memset(&latched_health,0,sizeof latched_health);
     last_latched_beat=0;
     last_publish_warning=0;
+    InterlockedExchange64(&menu_qpc,0);
     hb_read=(uint64_t)__atomic_load_n(&g_hb_write,__ATOMIC_ACQUIRE);
     xell_read=(uint64_t)__atomic_load_n(&xell_write,__ATOMIC_ACQUIRE);
     h2_count=h2_tid=last_h1_tid=0;
@@ -248,13 +256,16 @@ int lockstep_h1(uint8_t *clk,void *worker,DWORD tid)
     int64_t conflict=__atomic_load_n(&g_render_conflict,__ATOMIC_ACQUIRE);
     /* Read now AFTER shared timestamps: a concurrent heartbeat must not be
        mistaken for a future/unhealthy timestamp because median/scene work took time. */
+    int64_t menu=InterlockedCompareExchange64(&menu_qpc,0,0);
     int64_t now=qpc_now();
-    in.conditions=basic && hb>0 && now>=hb && now-hb<g_qpf/10 && median>0 && g_render_tid &&
+    /* Held menu navigation needs native timers and animation steps together. */
+    int menu_clear=!menu || (now>=menu && now-menu>=2*g_qpf);
+    in.conditions=basic && menu_clear && hb>0 && now>=hb && now-hb<g_qpf/10 && median>0 && g_render_tid &&
         first_beat && last_beat-first_beat>=2*g_qpf && (!conflict || now-conflict>=2*g_qpf);
     in.tid=tid; in.paired_tid=(uint32_t)ptid;
     in.previous_h2=last_update_tid()==(DWORD)ptid ? (int)pairs : 0;
     in.now=now; in.qpf=g_qpf; in.median_interval=median;
-    gate_tls_set(1);
+    if (!gate_tls_set(1)) return 0;
     gate_run(&G,&in,&io,&out);
     if (out.online_edge>0) log_printf("ONLINE: gate disarmed (flag=%d)",in.online_flag);
     else if (out.online_edge<0) log_printf("ONLINE: cleared");
@@ -265,7 +276,7 @@ int lockstep_h1(uint8_t *clk,void *worker,DWORD tid)
         G.armed=G.baseline_ok=0; G.baseline_start=0; G.bad_pair=qpc_now();
         out.armed=0; out.reset=1;
     }
-    gate_tls_set(2); /* H1 task continues through the native frame/publish */
+    if (!gate_tls_set(2)) return 0; /* H1 continues through the native frame/publish */
     InterlockedExchange(&last_h1_tid,(LONG)tid);
     if (out.reset) InterlockedIncrement(&g_factor_epoch);
     if (out.tid_change) log_printf("GATE: update TID recaptured as %u (H1 now %lu); disarmed for at least 1 s",G.update_tid,(unsigned long)tid);
@@ -273,7 +284,7 @@ int lockstep_h1(uint8_t *clk,void *worker,DWORD tid)
         log_printf("GATE BACKOFF: three timeouts within 1 s; disarmed for 2 s, factors reset");
         if (G.session_off) log_printf("STATUS: L2/L3 PASSIVE (five backoffs in 60 s; session disabled)");
     }
-    return out.armed && !out.backoff;
+    return out.armed && !out.backoff && !__atomic_load_n(&g_gate_tls_failed,__ATOMIC_ACQUIRE);
 }
 int lockstep_h2(DWORD tid)
 {

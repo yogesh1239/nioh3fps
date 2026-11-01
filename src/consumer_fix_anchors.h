@@ -56,4 +56,6 @@ static const cf_patch cf_patches[] = {
     {"inline 117c051", "F3 0F 10 35 ?? ?? ?? ?? 0F 57 C0 8B C0 0F 28 CF 41 C6 87 4C 01 00 00 01 49 8B CD F3 48 0F 2A C0 F3 0F 5E F0 0F 28 D6 F3 0F 59 97 C8 00 00 00 E8 ?? ?? ?? ??", 36, 2},
     {"input hold 29786a6", "F3 0F 10 35 ?? ?? ?? ?? F3 0F 5E F7 48 8B 05 ?? ?? ?? ?? F3 44 0F 10 0D ?? ?? ?? ??", 12, 3},
     {"float efafc", "F3 0F 59 C1 0F 2F D0 76 07 44 88 AF E0 0F 00 00 89 B7 D8 0F 00 00", 0, 4},
+    {"menu repeat", "48 81 F9 40 06 00 00 72 36 48 B8 15 AE 47 E1 7A 14 AE 47 48 F7 E1", 0, 5},
+    {"menu repeat B5", "48 81 F9 40 06 00 00 0F 82 ?? ?? ?? ?? 48 B8 15 AE 47 E1 7A 14 AE 47", 0, 6},
 };

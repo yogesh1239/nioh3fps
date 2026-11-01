@@ -1,5 +1,6 @@
 /* No C calls, no waits, no rdtsc. Entry is a normal call from the generated
    original-rsp stub. Preserve flags, volatile GPRs and XMMs; QPC is the only call. */
+#include "native_tls.h"
 .text
 .globl heartbeat_leaf
 .seh_proc heartbeat_leaf
@@ -36,11 +37,24 @@ heartbeat_leaf:
     .seh_savexmm %xmm5,112
     .seh_endprologue
     movl g_gate_tls(%rip),%ecx
-    cmpl $64,%ecx
-    jae .Ldone
-    movq %gs:0x30,%rax
-    cmpq $1,0x1480(%rax,%rcx,8)
+    cmpl $-1,%ecx
     je .Ldone
+    cmpl $0,g_gate_tls_failed(%rip)
+    jne .Ldone
+    movq %gs:0x30,%rax
+    cmpl $NATIVE_TLS_INLINE,%ecx
+    jb .Linline_tls
+    movq NATIVE_TLS_EXPANSION(%rax),%rax
+    testq %rax,%rax
+    je .Lclock
+    subl $NATIVE_TLS_INLINE,%ecx
+    cmpq $1,(%rax,%rcx,8)
+    jmp .Ltls_checked
+.Linline_tls:
+    cmpq $1,NATIVE_TLS_SLOTS(%rax,%rcx,8)
+.Ltls_checked:
+    je .Ldone
+.Lclock:
     movl %gs:0x68,%eax
     movl %eax,136(%rsp)
     leaq 128(%rsp),%rcx

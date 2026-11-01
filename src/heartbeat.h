@@ -20,10 +20,12 @@ extern volatile uintptr_t g_published_mailbox; /* advisory latest H1-owned publi
 extern volatile LONG64 g_hb_relatches;
 extern volatile LONG g_render_tid;
 extern DWORD g_gate_tls;
+extern volatile LONG g_gate_tls_failed;
+extern BOOL (WINAPI *g_tls_set_value)(DWORD,LPVOID);
 extern int g_heartbeat_source;
 extern void *g_qpc_fn;
 void heartbeat_leaf(void);
 int heartbeat_build(uint8_t *alloc, uintptr_t site, const uint8_t *host_ui,
                     RUNTIME_FUNCTION **table, char *err, size_t n);
 int gate_tls_get(void);
-void gate_tls_set(int v);
+int gate_tls_set(int v);

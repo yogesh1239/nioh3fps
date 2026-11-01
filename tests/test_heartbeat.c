@@ -3,7 +3,11 @@
 #include "../src/heartbeat.h"
 #include <stdio.h>
 #include <string.h>
+#include <winternl.h>
 static int g_fail,g_checks;
+volatile LONG g_l3_tick;
+static unsigned tls_failure_logs;
+void log_printf(const char *fmt,...) { (void)fmt; tls_failure_logs++; SetLastError(5678); }
 #define CHECK(c,...) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL: "); printf(__VA_ARGS__); puts(""); } } while(0)
 uint64_t g_in_flags,g_out_flags;
 uint8_t g_stubmode;
@@ -274,24 +278,74 @@ static void stub_tests(const char *path)
     g_stubmode=0; g_misalign=0;
     free(img);
 }
+typedef struct { int empty,initial,set,after,last_error; LONG64 before_write,after_write; } tls_thread_result;
+static DWORD WINAPI tls_thread(void *arg)
+{
+    tls_thread_result *r=arg; TEB *teb;
+    __asm__("movq %%gs:0x30,%0":"=r"(teb));
+    r->empty=teb->TlsExpansionSlots==NULL;
+    SetLastError(3210); r->initial=gate_tls_get();
+    r->before_write=g_hb_write;
+    if (!g_gate_tls_failed) transparent("fresh-thread heartbeat",(void *)heartbeat_leaf,(uintptr_t)recorder);
+    r->after_write=g_hb_write;
+    r->set=gate_tls_set(1); r->after=gate_tls_get(); r->last_error=(int)GetLastError();
+    return 0;
+}
+static BOOL WINAPI reject_tls(DWORD index,LPVOID value)
+{
+    (void)index; (void)value; SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE;
+}
+static void expanded_thread_tests(void)
+{
+    gate_tls_set(2);
+    tls_thread_result result={0}; HANDLE thread=CreateThread(NULL,0,tls_thread,&result,0,NULL);
+    CHECK(thread!=NULL,"fresh TLS worker"); if (!thread) return;
+    WaitForSingleObject(thread,INFINITE); CloseHandle(thread);
+    CHECK(result.empty,"fresh worker exercises a null expansion array");
+    CHECK(result.initial==0 && result.set && result.after==1 && result.last_error==3210,"expanded guard initialises in new thread, preserving LastError");
+    CHECK(result.after_write==result.before_write+1,"null expansion still records render heartbeat");
+    CHECK(gate_tls_get()==2,"worker guard is isolated from parent");
+    BOOL (WINAPI *saved)(DWORD,LPVOID)=g_tls_set_value; g_tls_set_value=reject_tls;
+    memset(&result,0,sizeof result); g_l3_tick=1;
+    thread=CreateThread(NULL,0,tls_thread,&result,0,NULL);
+    CHECK(thread!=NULL,"failed TLS worker");
+    if (thread) {
+        WaitForSingleObject(thread,INFINITE); CloseHandle(thread);
+        CHECK(result.empty && !result.set && result.after==1 && result.last_error==3210,"allocation failure makes guards passive and preserves LastError through logging");
+        CHECK(g_gate_tls_failed && !g_l3_tick && tls_failure_logs==1,"one STATUS failure disables scaling");
+        LONG64 before=g_hb_write;
+        transparent("failed TLS heartbeat",(void *)heartbeat_leaf,(uintptr_t)recorder);
+        CHECK(g_hb_write==before && !gate_tls_set(0) && tls_failure_logs==1,"failed TLS stays passive without repeated logs");
+    }
+    g_tls_set_value=saved; InterlockedExchange(&g_gate_tls_failed,0); gate_tls_set(0);
+}
 int main(int argc,char **argv)
 {
     if (argc<2) return 2;
-    g_gate_tls=TlsAlloc(); CHECK(g_gate_tls<64,"inline native TLS available");
+    DWORD owned[64]; unsigned nowned=0;
+    g_gate_tls=TlsAlloc();
+    if (argc>2) while (g_gate_tls<64) { owned[nowned++]=g_gate_tls; g_gate_tls=TlsAlloc(); }
+    CHECK(g_gate_tls!=TLS_OUT_OF_INDEXES,"native TLS available");
+    printf("TLS slot %lu\n",(unsigned long)g_gate_tls);
+    SetLastError(4321); gate_tls_set(2);
+    CHECK(gate_tls_get()==2 && GetLastError()==4321,"native TLS roundtrip preserves LastError");
+    if (g_fail) { puts("TEST_HEARTBEAT: FAIL (TLS roundtrip)"); return 1; }
+    gate_tls_set(0);
     g_avx=IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE);
     g_qpc_fn=(void *)fake_qpc;
     g_expected_mailbox=0x123456789;
     g_render_tid=(LONG)GetCurrentThreadId(); /* H1 owns initial pair capture */
     void *vh=AddVectoredExceptionHandler(1,veh);
-    for (int path=0;path<9;path++) {
+    for (int path=0;path<10;path++) {
         gate_tls_set(path==3 ? 1 : 0);
         DWORD saved_tls=g_gate_tls;
-        if (path==7) g_gate_tls=64;
+        if (path==7) g_gate_tls=TLS_OUT_OF_INDEXES;
         g_expected_mailbox=path==2 ? 0x556677 : 0x123456789;
         g_heartbeat_source=path==4 ? 1 : 0;
         if (path==5) g_render_tid=(LONG)GetCurrentThreadId()+1;
         if (path==6) { g_render_tid=(LONG)GetCurrentThreadId(); g_qpc_fn=(void *)QueryPerformanceCounter; }
         if (path==8) test_packet=0;
+        if (path==9) g_gate_tls_failed=1;
         g_lo=(uintptr_t)heartbeat_leaf; g_hi=(uintptr_t)heartbeat_leaf_end;
         g_steps=g_unwind_bad=0; g_tf=1;
         CHECK(transparent("heartbeat helper",(void *)heartbeat_leaf,(uintptr_t)recorder),"GPR/flags/YMM/stack path %d",path);
@@ -299,6 +353,7 @@ int main(int argc,char **argv)
         CHECK(g_steps>0 && !g_unwind_bad,"every helper instruction path %d: %d steps, %d bad: %s",path,g_steps,g_unwind_bad,g_bad_msg);
         printf("helper path %d: %d instructions, %d unwind failures\n",path,g_steps,g_unwind_bad);
         g_gate_tls=saved_tls;
+        g_gate_tls_failed=0;
     }
     RemoveVectoredExceptionHandler(vh); gate_tls_set(0);
     CHECK(g_render_seq==3,"selected heartbeat count %lld",(long long)g_render_seq);
@@ -306,6 +361,9 @@ int main(int argc,char **argv)
     CHECK(g_hb_write==7 && g_hb_ring[1].flags==2 && g_hb_ring[2].flags==1 && g_hb_ring[4].flags==1 && g_hb_ring[6].flags==4,"repeat/null recorded, in_gate changes no state");
     CHECK(g_render_qpc>0 && g_hb_ring[0].qpc==1234567 && g_hb_ring[0].packet==0xabcdef1234567890ull,"rdtsc-free fake QPC and packet");
     test_packet=0xabcdef1234567890ull; stub_tests(argv[1]);
+    if (g_gate_tls>=NATIVE_TLS_INLINE) expanded_thread_tests();
+    TlsFree(g_gate_tls);
+    for (unsigned i=0;i<nowned;i++) TlsFree(owned[i]);
     printf("%d checks, %d failures\nTEST_HEARTBEAT: %s\n",g_checks,g_fail,g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

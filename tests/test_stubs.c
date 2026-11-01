@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
+#include <winternl.h>
 
 static int g_fail, g_checks;
 #define CHECK(c, ...) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -40,7 +42,7 @@ __asm__(
     "  addq $24, %rsp\n"
     "  ret\n");
 
-int main(void)
+int main(int argc,char **argv)
 {
     static const uint8_t uw[8] = { 0x01, 0x00, 0x00, 0x00, 0, 0, 0, 0 };   /* minimal host info: no codes */
     uint8_t *alloc = VirtualAlloc(NULL, 2 * STUB_PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -80,11 +82,27 @@ int main(void)
         }
     *L.r2 = 1.0f;
     CHECK(run_p2(L.p2_stub, 120) == 0.5f, "P2 passthrough at 120 equals the original 0.5");
+    DWORD owned[1088]; unsigned nowned=0; DWORD target=argc>1 ? (DWORD)strtoul(argv[1],NULL,10) : 0;
     DWORD tls=TlsAlloc();
-    CHECK(tls<64,"inline native TLS slot");
+    while (tls<target) { owned[nowned++]=tls; tls=TlsAlloc(); }
+    CHECK(tls!=TLS_OUT_OF_INDEXES,"native TLS slot");
+    printf("TLS slot %lu\n",(unsigned long)tls);
     VirtualProtect(alloc,STUB_PAGE,PAGE_READWRITE,&old);
-    stubs_s2l(&sp,&L,0x728,0x724,tls);
+    volatile LONG tls_failed=0;
+    stubs_s2l(&sp,&L,0x728,0x724,tls,&tls_failed);
     VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
+    for (int k=0;k<2;k++) {
+        const uint8_t *code=k ? L.p2_stub : L.p1_stub;
+        const int *ins=k ? L.p2_insn : L.p1_insn;
+        int count=k ? L.p2_ninsn : L.p1_ninsn;
+        DWORD length=L.table[k].EndAddress-L.table[k].BeginAddress;
+        CHECK(count<=32 && length<0x100,"guarded stub fits instruction table and allocation");
+        for (int j=0;j<count;j++) if (code[ins[j]]==0x74 || code[ins[j]]==0x75 || code[ins[j]]==0xeb) {
+            int dest=ins[j]+2+(int8_t)code[ins[j]+1],found=0;
+            for (int n=0;n<count;n++) found|=dest==ins[n];
+            CHECK(found,"short guard branch lands on an instruction");
+        }
+    }
     for (int guard=0;guard<2;guard++) {
         TlsSetValue(tls,(void *)(uintptr_t)guard);
         for (unsigned i=0;i<sizeof rs/sizeof *rs;i++) for (unsigned j=0;j<sizeof speeds/sizeof *speeds;j++) {
@@ -100,7 +118,20 @@ int main(void)
             CHECK(run_p2(L.p2_stub,fpss[j])==want,"S2L P2 fps=%d in_gate=%d",fpss[j],guard);
         }
     }
+    tls_failed=1; *L.r1=*L.r2=1.5f;
+    float speed=1; memcpy(obj+0x728,&speed,4);
+    CHECK(run_p1(L.p1_stub,obj)==1 && run_p2(L.p2_stub,120)==0.5f,"TLS failure flag keeps both patches native");
+    tls_failed=0;
+    if (tls>=NATIVE_TLS_INLINE) {
+        TEB *teb; __asm__("movq %%gs:0x30,%0":"=r"(teb));
+        void *saved=teb->TlsExpansionSlots;
+        *(void *volatile *)&teb->TlsExpansionSlots=NULL;
+        float p1=run_p1(L.p1_stub,obj),p2=run_p2(L.p2_stub,120);
+        *(void *volatile *)&teb->TlsExpansionSlots=saved;
+        CHECK(p1==1 && p2==0.5f,"uninitialised expansion array retains native math");
+    }
     TlsSetValue(tls,NULL); TlsFree(tls);
+    for (unsigned i=0;i<nowned;i++) TlsFree(owned[i]);
     printf("%d checks, %d failures\n", g_checks, g_fail);
     printf(g_fail ? "TEST_STUBS: FAIL\n" : "TEST_STUBS: PASS\n");
     return g_fail ? 1 : 0;

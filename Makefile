@@ -55,6 +55,8 @@ $(BDIR)/obj/%.o: src/%.S
 	@mkdir -p $(dir $@)
 	$(CC) -c $< -o $@
 
+$(BDIR)/obj/heartbeat_leaf.o: src/native_tls.h
+
 $(BDIR)/obj/mh/%.o: $(MH)/src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(MHFLAGS) -c $< -o $@
@@ -78,13 +80,13 @@ build/nioh3fps_probe.csv: $(PROBECSV)
 build/test_factor.exe: tests/test_factor.c src/factor.c src/factor.h
 	$(CC) -O2 -std=gnu11 -Wall -Wextra -o $@ tests/test_factor.c src/factor.c
 
-build/test_unwind.exe: tests/test_unwind.c src/stubs.c src/stubs.h src/expected.h
+build/test_unwind.exe: tests/test_unwind.c src/stubs.c src/stubs.h src/native_tls.h src/expected.h
 	$(CC) -O2 -std=gnu11 -Wall -Wextra -o $@ tests/test_unwind.c src/stubs.c
 
 build/test_thunk.exe: tests/test_thunk.c src/probe.c src/aob.c src/probe_thunk.S src/common.h
 	$(CC) -O2 -std=gnu11 -Wall -Wextra -I$(MH)/include -o $@ tests/test_thunk.c src/probe.c src/aob.c src/probe_thunk.S
 
-build/test_stubs.exe: tests/test_stubs.c src/stubs.c src/stubs.h
+build/test_stubs.exe: tests/test_stubs.c src/stubs.c src/stubs.h src/native_tls.h
 	$(CC) -O2 -std=gnu11 -Wall -Wextra -o $@ tests/test_stubs.c src/stubs.c
 
 build/test_trace.exe: tests/test_trace.c src/trace.c src/common.h
@@ -99,7 +101,7 @@ build/smoke_host.exe: tests/smoke_host.c
 build/test_lockstep.exe: tests/test_lockstep.c src/hooks.c src/lockstep.c src/gate.c src/factor.c src/stubs.c src/heartbeat.c src/heartbeat_leaf.S $(HDR)
 	$(CC) $(CFLAGS) -DLOCKSTEP_TEST -o $@ tests/test_lockstep.c src/hooks.c src/lockstep.c src/gate.c src/factor.c src/stubs.c src/heartbeat.c src/heartbeat_leaf.S
 
-build/test_heartbeat.exe: tests/test_heartbeat.c src/heartbeat.c src/heartbeat_leaf.S src/stubs.c src/heartbeat.h
+build/test_heartbeat.exe: tests/test_heartbeat.c src/heartbeat.c src/heartbeat_leaf.S src/stubs.c src/heartbeat.h src/native_tls.h src/lockstep.h
 	$(CC) $(CFLAGS) -o $@ tests/test_heartbeat.c src/heartbeat.c src/heartbeat_leaf.S src/stubs.c
 
 build/test_resolve.exe: tests/test_resolve.c src/resolve.c src/aob.c src/anchors.h src/resolve.h
@@ -118,11 +120,16 @@ test: $(TESTS) all
 	build/test_resolve.exe "$(EXE)"
 	build/test_gate.exe
 	build/test_lockstep.exe "$(EXE)"
+	build/test_lockstep.exe "$(EXE)" expanded
 	build/test_heartbeat.exe "$(EXE)"
+	build/test_heartbeat.exe "$(EXE)" expanded
 	build/test_factor.exe > build/test_factor.log && tail -n 2 build/test_factor.log
 	build/test_unwind.exe "$(EXE)"
 	build/test_thunk.exe
 	build/test_stubs.exe
+	build/test_stubs.exe 64
+	build/test_stubs.exe 65
+	build/test_stubs.exe 1087
 	@mkdir -p build/tracetest
 	build/test_trace.exe build/tracetest
 	$(PYTHON) -I tools/trace2csv.py build/tracetest/nioh3fps_trace.bin build/tracetest/test_trace_py.csv

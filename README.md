@@ -60,6 +60,11 @@ You can change these keys, along with every other setting, in `nioh3fps.ini`. Ea
 
 ## Things to know
 
+**Fixed in 0.3.1:** held-button menu scrolling now keeps the game's normal timing,
+including its animations. Gameplay smoothing resumes two seconds after navigation
+stops. The mod also supports Windows thread-storage slots above 63, fixing a
+startup restriction that could leave it passive on some systems.
+
 **Some systems may run at a slightly different pace.**
 A few game systems count updates instead of measuring time. Once updates follow your frame rate, those systems need adjusting. The mod already handles every one found in the code: character movement and timers, held-button timers, turning speed, and the time-of-day clock. Simple counters that never look at the frame rate can't be found that way. If something feels faster or slower with the fix on, such as stamina or Ki recovery, buffs or hit-stop, compare it with F10 and please open an issue.
 
