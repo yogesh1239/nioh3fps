@@ -6,6 +6,7 @@
 #   mingw32-make imports    -> objdump -p import check (PLAN section 3)
 #   mingw32-make expected   -> regenerate src/expected.h from the decrypted exe
 CC      := gcc
+WINDRES := windres
 STRIP   := strip
 OBJDUMP := objdump
 PYTHON  := python
@@ -38,7 +39,7 @@ SRC     += src/toggle_file.c
 endif
 ASM     := src/probe_thunk.S src/heartbeat_leaf.S src/consumer_thunk.S
 MHSRC   := $(MH)/src/buffer.c $(MH)/src/hook.c $(MH)/src/trampoline.c $(MH)/src/hde/hde64.c
-OBJ     := $(patsubst src/%.c,$(BDIR)/obj/%.o,$(SRC)) $(BDIR)/obj/probe_thunk.o $(BDIR)/obj/heartbeat_leaf.o $(BDIR)/obj/consumer_thunk.o \
+OBJ     := $(patsubst src/%.c,$(BDIR)/obj/%.o,$(SRC)) $(BDIR)/obj/probe_thunk.o $(BDIR)/obj/heartbeat_leaf.o $(BDIR)/obj/consumer_thunk.o $(BDIR)/obj/version.o \
            $(patsubst $(MH)/src/%.c,$(BDIR)/obj/mh/%.o,$(MHSRC))
 HDR     := $(wildcard src/*.h)
 
@@ -46,6 +47,9 @@ all: $(BDIR)/dinput8.dll $(BDIR)/nioh3fps.ini
 
 release:
 	$(MAKE) RELEASE=1 all
+
+msvc-release:
+	$(PYTHON) tools/build_msvc.py --release
 
 $(BDIR)/obj/%.o: src/%.c $(HDR) $(STAMP)
 	@mkdir -p $(dir $@)
@@ -56,6 +60,10 @@ $(BDIR)/obj/%.o: src/%.S
 	$(CC) -c $< -o $@
 
 $(BDIR)/obj/heartbeat_leaf.o: src/native_tls.h
+
+$(BDIR)/obj/version.o: src/version.rc src/version.h
+	@mkdir -p $(dir $@)
+	$(WINDRES) $(if $(filter 1,$(RELEASE)),-DRELEASE,) -Isrc $< -o $@
 
 $(BDIR)/obj/mh/%.o: $(MH)/src/%.c
 	@mkdir -p $(dir $@)

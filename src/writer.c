@@ -296,15 +296,17 @@ static void drain_records(void)
     trace_rec *recs = trace_records(), copy;
     uint64_t w;
     if (!h) return;
-    w = (uint64_t)__atomic_load_n(&h->write_index, __ATOMIC_ACQUIRE);
+    volatile int64_t *wi = (volatile int64_t *)(void *)((uint8_t *)h + offsetof(trace_hdr, write_index));
+    w = (uint64_t)__atomic_load_n(wi, __ATOMIC_ACQUIRE);
     if (w - g_rd > TRACE_REC_COUNT) { g_lost_records += w - g_rd - TRACE_REC_COUNT; g_rd = w - TRACE_REC_COUNT; }
     while (g_rd < w) {
         trace_rec *r = &recs[g_rd & (TRACE_REC_COUNT - 1)];
-        uint64_t s = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
+        volatile uint64_t *seqp = (volatile uint64_t *)(void *)r;
+        uint64_t s = __atomic_load_n(seqp, __ATOMIC_ACQUIRE);
         if (s == g_rd + 1) {
             memcpy(&copy, r, sizeof copy);
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            if (__atomic_load_n(&r->seq, __ATOMIC_ACQUIRE) == s && trace_rec_valid(&copy, g_rd & (TRACE_REC_COUNT - 1)))
+            if (__atomic_load_n(seqp, __ATOMIC_ACQUIRE) == s && trace_rec_valid(&copy, g_rd & (TRACE_REC_COUNT - 1)))
                 process_rec(&copy);
             else g_lost_records++;
             g_rd++; g_rd_stall = 0;

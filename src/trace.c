@@ -98,9 +98,13 @@ int trace_open(const wchar_t *dir, char *msg, size_t n)
 
 trace_rec *trace_begin(uint64_t *idx)
 {
-    uint64_t i = (uint64_t)__atomic_fetch_add(&g_hdr->write_index, 1, __ATOMIC_SEQ_CST);
+    _Static_assert(offsetof(trace_hdr, write_index) % 8 == 0, "write_index must be 8-byte aligned");
+    _Static_assert(offsetof(trace_rec, seq) == 0 && sizeof(trace_rec) % 8 == 0, "seq must be 8-byte aligned");
+    volatile int64_t *wi = (volatile int64_t *)(void *)((uint8_t *)g_hdr + offsetof(trace_hdr, write_index));
+    uint64_t i = (uint64_t)__atomic_fetch_add(wi, 1, __ATOMIC_SEQ_CST);
     trace_rec *r = &g_recs[i & (TRACE_REC_COUNT - 1)];
-    __atomic_store_n(&r->seq, 0, __ATOMIC_RELEASE);
+    volatile uint64_t *seqp = (volatile uint64_t *)(void *)r;
+    __atomic_store_n(seqp, 0, __ATOMIC_RELEASE);
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
     /* explicit stores, not memset: this runs inside probe thunks, and the CRT memset may
        use AVX (vzeroupper would clobber the ymm upper halves of the hooked call's args) */
@@ -111,9 +115,10 @@ trace_rec *trace_begin(uint64_t *idx)
 
 void trace_end(trace_rec *r, uint64_t idx)
 {
+    volatile uint64_t *seqp = (volatile uint64_t *)(void *)r;
     r->crc = crc32_buf((const uint8_t *)r + 12, sizeof *r - 12);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_store_n(&r->seq, idx + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(seqp, idx + 1, __ATOMIC_RELEASE);
 }
 
 int trace_rec_valid(const trace_rec *r, uint64_t slot)

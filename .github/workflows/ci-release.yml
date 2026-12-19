@@ -1,0 +1,82 @@
+name: Build & Release (MSVC)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Read version from src/version.h
+        id: ver
+        shell: pwsh
+        run: |
+          $m = Select-String -Path src/version.h -Pattern 'MOD_VERSION\s+"([^"]+)"'
+          $v = $m.Matches[0].Groups[1].Value
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+          echo "Detected version: $v"
+
+      - name: Build MSVC-linked release DLL and package ZIP
+        shell: pwsh
+        run: |
+          python tools/build_msvc.py --release --package "${{ steps.ver.outputs.version }}"
+
+      - name: Build and run standalone unit & smoke tests
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;C:\msys64\usr\bin;" + $env:PATH
+          $b = "build/ci-tests"
+          New-Item -ItemType Directory -Force $b | Out-Null
+          gcc -O2 -std=gnu11 -Wall -Wextra -o "$b/test_factor.exe" tests/test_factor.c src/factor.c
+          gcc -O2 -std=gnu11 -Wall -Wextra -o "$b/test_gate.exe" tests/test_gate.c src/gate.c src/factor.c
+          gcc -O2 -std=gnu11 -Wall -Wextra -o "$b/test_stubs.exe" tests/test_stubs.c src/stubs.c
+          gcc -O2 -std=gnu11 -Wall -Wextra -Ithird_party/minhook/include -o "$b/test_thunk.exe" tests/test_thunk.c src/probe.c src/aob.c src/probe_thunk.S
+          gcc -O2 -std=gnu11 -Wall -Wextra -municode -Ithird_party/minhook/include -DBUILD_ID='"ci"' -o "$b/test_trace.exe" tests/test_trace.c src/trace.c
+          gcc -O2 -std=gnu11 -Wall -Wextra -Ithird_party/minhook/include -o "$b/test_crash.exe" tests/test_crash.c
+          gcc -O2 -std=gnu11 -Wall -Wextra -Ithird_party/minhook/include -o "$b/test_overlay.exe" tests/test_overlay.c src/config.c -luser32 -lgdi32
+          gcc -O2 -std=gnu11 -Wall -Wextra -municode -o "$b/smoke_host.exe" tests/smoke_host.c
+          & "$b/test_overlay.exe"
+          & "$b/test_crash.exe"
+          & "$b/test_gate.exe"
+          & "$b/test_stubs.exe"
+          & "$b/test_stubs.exe" 64
+          & "$b/test_thunk.exe"
+          & "$b/test_factor.exe" | Select-Object -Last 2
+          New-Item -ItemType Directory -Force "$b/tracetest" | Out-Null
+          & "$b/test_trace.exe" "$b/tracetest"
+          python -I tools/trace2csv.py "$b/tracetest/nioh3fps_trace.bin" "$b/tracetest/py.csv"
+          if ((Get-FileHash "$b/tracetest/test_trace_c.csv").Hash -ne (Get-FileHash "$b/tracetest/py.csv").Hash) { exit 1 }
+          New-Item -ItemType Directory -Force "$b/smoketest" | Out-Null
+          Copy-Item build/msvc-release/dinput8.dll, build/msvc-release/nioh3fps.ini "$b/smoketest/"
+          & "$b/smoke_host.exe" "$b/smoketest" 2
+
+      - name: Print SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-FileHash build/msvc-release/dinput8.dll, "build/msvc-release/nioh3fps-${{ steps.ver.outputs.version }}.zip" -Algorithm SHA256 | Format-Table -AutoSize
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nioh3fps-${{ steps.ver.outputs.version }}-msvc
+          path: |
+            build/msvc-release/nioh3fps-${{ steps.ver.outputs.version }}.zip
+            build/msvc-release/dinput8.dll
+            build/msvc-release/dinput8.pdb
+            build/msvc-release/BUILD_ID.txt

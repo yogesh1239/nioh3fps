@@ -1,0 +1,35 @@
+#include <winver.h>
+#include "version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     MOD_VER_MAJOR,MOD_VER_MINOR,MOD_VER_PATCH,MOD_VER_BUILD
+PRODUCTVERSION  MOD_VER_MAJOR,MOD_VER_MINOR,MOD_VER_PATCH,MOD_VER_BUILD
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#ifdef RELEASE
+FILEFLAGS       0x0L
+#else
+FILEFLAGS       VS_FF_DEBUG
+#endif
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DLL
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "nioh3fps (open-source)"
+            VALUE "FileDescription",  "nioh3fps - Smooth variable frame rate mod for Nioh 3"
+            VALUE "FileVersion",      MOD_VERSION ".0"
+            VALUE "InternalName",     "nioh3fps"
+            VALUE "LegalCopyright",   "MIT License - https://github.com/yogesh1239/nioh3fps"
+            VALUE "OriginalFilename", "dinput8.dll"
+            VALUE "ProductName",      "nioh3fps"
+            VALUE "ProductVersion",   MOD_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

@@ -5,8 +5,8 @@
 #include <stdint.h>
 #include "factor.h"
 #include "stubs.h"
+#include "version.h"
 
-#define MOD_VERSION "0.3.2"
 #ifndef BUILD_ID
 #define BUILD_ID "dev"
 #endif
