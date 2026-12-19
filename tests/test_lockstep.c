@@ -593,6 +593,17 @@ int main(int argc,char **argv)
     CHECK(g_hb_ring[0].flags==4 && g_hb_ring[0].frame_no==7);
     for (int j=0;j<370;j++) { tick(); now+=1000; }
     CHECK(g_l3_tick && g_expected_mailbox==(uintptr_t)mailbox && fabs(seen_r1-1)<1e-6);
+    now+=240; tick(); now+=1000; tick();
+    CHECK(g_l3_tick); /* One short interval is insufficient. */
+    /* Two renders per native tick must leave both clocks on game timing. */
+    for (int j=0;j<300;j++) {
+        now+=500; render_take(); now+=500; tick();
+        if (j>=8) CHECK(!g_l3_tick && seen_r1==1 && seen_r2==1);
+    }
+    now+=8400; tick(); /* A single 70 ms hitch cannot re-enable scaling. */
+    CHECK(!g_l3_tick);
+    for (int j=0;j<260;j++) { now+=1000; tick(); }
+    CHECK(g_l3_tick);
     /* Keep held menu navigation on native timing for its whole duration. */
     for (int j=0;j<720;j++) {
         SetLastError(1234); lockstep_menu_seen(); CHECK(GetLastError()==1234);

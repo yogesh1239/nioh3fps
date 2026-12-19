@@ -24,7 +24,7 @@ void gate_run(gate_state *s, const gate_input *i, const gate_io *io, gate_result
         }
         s->update_tid=i->paired_tid;
     } else { s->bad_pair=now; s->baseline_ok=0; s->baseline_start=0; }
-    /* Validate native 120 Hz over a complete unarmed two-second window.
+    /* Validate the native update rate over a complete unarmed two-second window.
        An armed gate changes that rate, so retain its baseline until disarmed. */
     if (!was_armed && !s->online && i->previous_h2==1 && i->paired_tid==i->tid) {
         if (!s->baseline_start) { s->baseline_start=now; s->baseline_ticks=0; }
@@ -33,7 +33,8 @@ void gate_run(gate_state *s, const gate_input *i, const gate_io *io, gate_result
             double rate=(double)s->baseline_ticks*i->qpf/(double)(now-s->baseline_start);
             /* Pairing is checked on every tick above; a missing/extra H2
                restarts the window. Counting it again would be tautological. */
-            s->baseline_ok=rate>=115 && rate<=125;
+            /* At 60 Hz the default maximum scale (2x) can still cover a tick. */
+            s->baseline_ok=rate>=(i->allow_slow_start ? 60 : 115) && rate<=125;
             s->baseline_start=now; s->baseline_ticks=0;
         }
     }

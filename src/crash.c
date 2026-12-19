@@ -19,7 +19,10 @@ static volatile LONG g_nranges;
 static HANDLE g_evt_dump, g_evt_done, g_thread;
 static DWORD g_dump_tid;
 static volatile LONG g_once;
-static EXCEPTION_POINTERS *volatile g_ep;
+/* The worker may outlive the handler's bounded wait. */
+static EXCEPTION_RECORD g_record;
+static CONTEXT g_context;
+static EXCEPTION_POINTERS g_ep = { &g_record, &g_context };
 static volatile DWORD g_fault_tid;
 static MiniDumpWriteDump_t g_mdwd;
 
@@ -59,19 +62,26 @@ static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
     if (!find_range(ip)) return EXCEPTION_CONTINUE_SEARCH;
     if (GetCurrentThreadId() == g_dump_tid) return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedCompareExchange(&g_once, 1, 0) != 0) return EXCEPTION_CONTINUE_SEARCH;
-    g_ep = ep;
+    if (WaitForSingleObject(g_thread, 0) != WAIT_TIMEOUT) return EXCEPTION_CONTINUE_SEARCH;
+    g_record = *ep->ExceptionRecord;
+    g_record.ExceptionRecord = NULL;
+    g_context = *ep->ContextRecord;
+    /* Only the fixed-size context was copied, without extended state. */
+    g_context.ContextFlags &= CONTEXT_ALL;
     g_fault_tid = GetCurrentThreadId();
-    SetEvent(g_evt_dump);
-    WaitForSingleObject(g_evt_done, 10000);
+    /* During shutdown the worker may exit without signaling completion.
+       Normal completion must not depend on DLL thread-detach callbacks. */
+    HANDLE done[] = { g_evt_done, g_thread };
+    if (SetEvent(g_evt_dump)) WaitForMultipleObjects(2, done, FALSE, 10000);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
 static DWORD WINAPI dump_thread(LPVOID arg)
 {
     (void)arg;
-    WaitForSingleObject(g_evt_dump, INFINITE);
+    if (WaitForSingleObject(g_evt_dump, INFINITE) != WAIT_OBJECT_0) return 0;
     {
-        EXCEPTION_POINTERS *ep = g_ep;
+        EXCEPTION_POINTERS *ep = &g_ep;
         uintptr_t ip = (uintptr_t)ep->ContextRecord->Rip;
         const range_t *r = find_range(ip);
         SYSTEMTIME st;
@@ -121,9 +131,11 @@ int crash_init(void)
     if (dh) g_mdwd = (MiniDumpWriteDump_t)(void *)GetProcAddress(dh, "MiniDumpWriteDump");
     crash_add_range((uintptr_t)g_self, nt->OptionalHeader.SizeOfImage, "nioh3fps");
     g_evt_dump = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!g_evt_dump) return -1;
     g_evt_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!g_evt_done) { CloseHandle(g_evt_dump); return -1; }
     g_thread = CreateThread(NULL, 256 * 1024, dump_thread, NULL, 0, &g_dump_tid);
-    if (!g_evt_dump || !g_evt_done || !g_thread) return -1;
+    if (!g_thread) { CloseHandle(g_evt_done); CloseHandle(g_evt_dump); return -1; }
     if (!AddVectoredExceptionHandler(1, veh)) return -1;
     log_printf("CRASH: vectored handler installed (scoped to our pages), dump thread %lu, dbghelp %s",
                (unsigned long)g_dump_tid, g_mdwd ? "loaded" : "NOT available");

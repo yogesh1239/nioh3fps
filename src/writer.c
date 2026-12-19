@@ -6,6 +6,7 @@
 #include "common.h"
 #include "consumer_probe.h"
 #include "lockstep.h"
+#include "overlay.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -517,6 +518,7 @@ static void poll_keys(void)
     if (t && !prev_t && g_status_active) {
         LONG v = InterlockedXor(&g_toggle,1)^1;
         write_event(RT_TOGGLE, (uint64_t)v, (uint32_t)v);
+        overlay_notify(v ? OV_ON : OV_OFF);
         wlog("TOGGLE: %s (latched at the next H1/H2 entry; one passthrough tick at each point)", v ? "ON" : "OFF");
     }
     if (d && !prev_d) dump_now("key");
@@ -592,6 +594,7 @@ static DWORD WINAPI writer_main(LPVOID arg)
         Sleep(10);
         now = GetTickCount();
         poll_keys();
+        overlay_tick();
         if (InterlockedExchange(&g_dump_req, 0)) dump_now(g_dump_why[0] ? g_dump_why : "request");
         if (now - last_drain >= 50 || g_flush_req) {
             last_drain = now;

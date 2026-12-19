@@ -56,3 +56,58 @@ int aob_scan(const uint8_t *start, size_t len, const aob_t *a, uintptr_t *hits, 
     }
     return nh;
 }
+
+static int parse_segment(const char **cursor, aob_t *a)
+{
+    const char *s = *cursor, *bar;
+    char buf[512];
+    size_t n;
+    if (!s || !*s) return -1;
+    bar = strchr(s, '|');
+    n = bar ? (size_t)(bar - s) : strlen(s);
+    if (n == 0 || n >= sizeof buf) return -1;
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    *cursor = bar ? bar + 1 : s + n;
+    return aob_parse(buf, a);
+}
+
+size_t aob_first_span(const char *patterns)
+{
+    aob_t a;
+    const char *p = patterns;
+    return parse_segment(&p, &a) ? 0 : (size_t)a.n;
+}
+
+int aob_scan_filter(const uint8_t *start, size_t len, const char *patterns,
+                    int (*pred)(uintptr_t hit, void *ctx), void *ctx, uintptr_t *out)
+{
+    const char *cursor = patterns;
+    uintptr_t first_hit = 0;
+    int nh = 0;
+    if (out) *out = 0;
+    while (cursor && *cursor) {
+        aob_t a;
+        int first = -1;
+        size_t i;
+        if (parse_segment(&cursor, &a)) return 0;
+        for (int k = 0; k < a.n; k++) if (a.m[k]) { first = k; break; }
+        if (first < 0 || len < (size_t)a.n) continue;
+        for (i = 0; i + (size_t)a.n <= len;) {
+            const uint8_t *q = memchr(start + i + first, a.b[first], len - (size_t)a.n - i + 1);
+            size_t pos;
+            if (!q) break;
+            pos = (size_t)(q - start) - (size_t)first;
+            if (aob_match_at(start + pos, &a)) {
+                uintptr_t hit = (uintptr_t)(start + pos);
+                if (!pred || pred(hit, ctx)) {
+                    if (nh == 0) first_hit = hit;
+                    nh++;
+                }
+            }
+            i = pos + 1;
+        }
+    }
+    if (out && nh == 1) *out = first_hit;
+    return nh;
+}

@@ -5,11 +5,36 @@
 #include <string.h>
 resolved_t g_resolved;
 const char *resolve_name(int i) { return anchors[i].name; }
-size_t resolve_span(int i) { aob_t a; return aob_parse(anchors[i].pattern,&a) ? 0 : (size_t)a.n; }
+size_t resolve_span(int i) { return aob_first_span(anchors[i].pattern); }
 uint32_t resolve_hint(int i) { return anchors[i].hint; }
 static int32_t d32(uintptr_t p) { int32_t v; memcpy(&v, (void *)p, 4); return v; }
 static uintptr_t rip(uintptr_t p, int off, int end) { return p + end + d32(p + off); }
 static int inside(uintptr_t p, uintptr_t b, size_t n, size_t len) { return p >= b && p-b <= n && len <= n-(p-b); }
+typedef struct { uintptr_t ts, clock_global; size_t tn; uint32_t actual_fps, eff; } resolve_filter_t;
+static int pred_getfps(uintptr_t hit, void *ctx)
+{
+    const resolve_filter_t *f = ctx;
+    return f->actual_fps != 0 && (uint32_t)d32(hit + 14) == f->actual_fps;
+}
+static int pred_gettimestep(uintptr_t hit, void *ctx)
+{
+    const resolve_filter_t *f = ctx;
+    return f->clock_global && f->actual_fps && f->eff &&
+        rip(hit, 3, 7) == f->clock_global &&
+        (uint32_t)d32(hit + 16) == f->eff &&
+        (uint32_t)d32(hit + 25) == f->actual_fps &&
+        inside(hit + 52, f->ts, f->tn, 1) && *(uint8_t *)(hit + 52) != 0xCC;
+}
+static int pred_scene_call(uintptr_t hit, void *ctx)
+{
+    const resolve_filter_t *f = ctx;
+    if ((uint32_t)d32(hit + 9) != f->eff || (uint32_t)d32(hit + 17) != f->actual_fps) return 0;
+    uintptr_t target = rip(hit, 1, 5);
+    if (!inside(target, f->ts, f->tn, 16)) return 0;
+    const uint8_t *t = (const uint8_t *)target;
+    return t[0] == 0x48 && t[1] == 0x8B && t[2] == 0x15 &&
+        t[7] == 0x48 && t[8] == 0x85 && t[9] == 0xD2 && t[10] == 0x0F && t[11] == 0x84;
+}
 int resolve_image(uint8_t *image, size_t size, resolved_t *r)
 {
     uintptr_t b = (uintptr_t)image, ts = 0; size_t tn = 0;
@@ -26,20 +51,45 @@ int resolve_image(uint8_t *image, size_t size, resolved_t *r)
         if (!memcmp(s[i].Name, ".text", 6)) { ts=b+s[i].VirtualAddress; tn=s[i].Misc.VirtualSize; }
     if (!ts || !inside(ts,b,size,tn)) return 0;
     for (int i=0; i<A_COUNT; ++i) {
-        aob_t a; uintptr_t hit=0;
-        if (aob_parse(anchors[i].pattern,&a)) continue;
-        r->hits[i]=aob_scan((void *)ts,tn,&a,&hit,1);
+        uintptr_t hit=0;
+        if (i==A_GETFPS || i==A_GETTIMESTEP) continue;
+        r->hits[i]=aob_scan_filter((void *)ts,tn,anchors[i].pattern,NULL,NULL,&hit);
         if (r->hits[i]==1) { r->match[i]=hit; r->hook[i]=hit+anchors[i].hookoff; }
     }
-    if (r->match[A_GETFPS]) {
-        r->clock_global=rip(r->match[A_GETFPS],3,7);
-        r->actual_fps=(uint32_t)d32(r->match[A_GETFPS]+14);
-    }
+    uint32_t p1_actual_fps = 0;
     if (r->match[A_P1]) {
         uintptr_t p=r->match[A_P1];
-        r->fps=(uint32_t)d32(p+3); r->req=(uint32_t)d32(p+0x36);
-        r->eff=(uint32_t)d32(p+0x3e); r->pause_a=(uint32_t)d32(p+0x44);
-        r->pause_b=(uint32_t)d32(p+0x57);
+        r->fps=(uint32_t)d32(p+3); p1_actual_fps=(uint32_t)d32(p+10);
+        r->req=(uint32_t)d32(p+0x36); r->eff=(uint32_t)d32(p+0x3e);
+        r->pause_a=(uint32_t)d32(p+0x44); r->pause_b=(uint32_t)d32(p+0x57);
+    }
+    resolve_filter_t filt = { ts, 0, tn, p1_actual_fps, r->eff };
+    {
+        uintptr_t hit=0;
+        r->hits[A_GETFPS]=aob_scan_filter((void *)ts,tn,anchors[A_GETFPS].pattern,pred_getfps,&filt,&hit);
+        if (r->hits[A_GETFPS]==1) {
+            r->match[A_GETFPS]=hit; r->hook[A_GETFPS]=hit+anchors[A_GETFPS].hookoff;
+            r->clock_global=rip(hit,3,7);
+            r->actual_fps=(uint32_t)d32(hit+14);
+        }
+    }
+    filt.clock_global=r->clock_global;
+    {
+        uintptr_t hit=0;
+        r->hits[A_GETTIMESTEP]=aob_scan_filter((void *)ts,tn,anchors[A_GETTIMESTEP].pattern,pred_gettimestep,&filt,&hit);
+        if (r->hits[A_GETTIMESTEP]==1) { r->match[A_GETTIMESTEP]=hit; r->hook[A_GETTIMESTEP]=hit+anchors[A_GETTIMESTEP].hookoff; }
+    }
+    if (!r->hits[A_SCENE] && r->match[A_CLOCK] && filt.actual_fps && filt.eff) {
+        size_t avail = tn - (size_t)(r->match[A_CLOCK] - ts);
+        size_t span = avail < 0x300 ? avail : 0x300;
+        uintptr_t call_hit = 0;
+        int n = aob_scan_filter((void *)r->match[A_CLOCK], span,
+            "E8 ?? ?? ?? ?? F3 0F 10 8F ?? ?? 00 00 84 C0 8B 87 ?? ?? 00 00 0F 57 C0",
+            pred_scene_call, &filt, &call_hit);
+        if (n == 1) {
+            uintptr_t target = rip(call_hit, 1, 5);
+            r->hits[A_SCENE] = 1; r->match[A_SCENE] = target; r->hook[A_SCENE] = target;
+        }
     }
     if (r->match[A_P2]) { r->c60=rip(r->match[A_P2],10,14); r->s_fps=*(uint8_t *)(r->match[A_P2]+2); }
     if (r->match[A_S_FIELDS]) {

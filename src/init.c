@@ -4,6 +4,7 @@
 #include "lockstep.h"
 #include "consumer_probe.h"
 #include "consumer_fix.h"
+#include "overlay.h"
 #include "toggle_file.h"
 #include "MinHook.h"
 #include <stdio.h>
@@ -19,7 +20,7 @@ stubs_layout g_stubs;
 int g_status_active;
 void hooks_init_state(void);
 static size_t image_size;
-static void passive(const char *why) { log_printf("STATUS: PASSIVE (%s)",why); writer_request_flush(); }
+static void passive(const char *why) { log_printf("STATUS: PASSIVE (%s)",why); overlay_notify(OV_PASSIVE); writer_request_flush(); }
 static int readable(uintptr_t p,size_t n)
 {
     MEMORY_BASIC_INFORMATION m;
@@ -162,7 +163,7 @@ static DWORD WINAPI init_thread(LPVOID arg)
     log_printf("STATUS: L2/L3 %s",g_resolved.gate ? "RESOLVED" : "PASSIVE (gate dependencies)");
     log_printf("STATUS: XELL %s",g_resolved.xell ? "RESOLVED" : "PASSIVE (call-site anchor)");
     if (!g_resolved.online) {
-        log_printf("STATUS: PASSIVE online-flag unresolved"); writer_request_flush(); return 0;
+        log_printf("STATUS: PASSIVE online-flag unresolved"); overlay_notify(OV_PASSIVE); writer_request_flush(); return 0;
     }
     if (!g_resolved.core) { passive("required AOB/operand resolution failed; host remains untouched"); return 0; }
     g_clock_global=g_resolved.clock_global;
@@ -245,6 +246,7 @@ static DWORD WINAPI init_thread(LPVOID arg)
     st=MH_EnableHook(MH_ALL_HOOKS);
     if (st!=MH_OK) { MH_DisableHook(MH_ALL_HOOKS); g_l2_ready=0; passive(MH_StatusToString(st)); return 0; }
     g_status_active=1;
+    overlay_notify((!g_cfg.lockstep || g_l2_ready) ? (g_toggle ? OV_ON : OV_OFF) : OV_PASSIVE);
 #ifndef RELEASE
     toggle_file_start();
 #endif

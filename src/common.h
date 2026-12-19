@@ -6,7 +6,7 @@
 #include "factor.h"
 #include "stubs.h"
 
-#define MOD_VERSION "0.3.1"
+#define MOD_VERSION "0.3.2"
 #ifndef BUILD_ID
 #define BUILD_ID "dev"
 #endif
@@ -21,6 +21,7 @@ typedef struct { int vk, ctrl, shift, alt; } keycombo;
 typedef struct {
     int        enabled;        /* Enabled: 0 = DISABLED BY CONFIG (no hooks) */
     int        start_enabled;  /* StartEnabled: initial toggle state */
+    int        allow_slow_start;
     int        lockstep, heartbeat_source; /* 0 take, 1 xell_entry, 2 xell_exit */
 #ifndef RELEASE
     int        toggle_file;    /* debug-only background file edges; default 0 */
@@ -28,6 +29,7 @@ typedef struct {
     keycombo   toggle_key, dump_key, marker_key;
     factor_cfg fc;             /* TimingMode, AvgFrames, SmoothK, ScaleMin, ScaleMax, SafeMode */
     int        log_level;      /* 0 = Info, 1 = Debug */
+    int        indicator;      /* 0 = Off, 1 = Toast (default), 2 = Always */
     int        ini_found;
 } config_t;
 
@@ -207,6 +209,9 @@ typedef struct { uint8_t b[128]; uint8_t m[128]; int n; } aob_t;
 int aob_parse(const char *s, aob_t *a);
 int aob_match_at(const uint8_t *p, const aob_t *a);
 int aob_scan(const uint8_t *start, size_t len, const aob_t *a, uintptr_t *hits, int maxhits);
+int aob_scan_filter(const uint8_t *start, size_t len, const char *patterns,
+                    int (*pred)(uintptr_t hit, void *ctx), void *ctx, uintptr_t *out);
+size_t aob_first_span(const char *patterns);
 
 /* ---------------- sysinfo (sysinfo.c) ---------------- */
 void sysinfo_log_header(void);

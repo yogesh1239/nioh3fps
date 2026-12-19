@@ -4,7 +4,7 @@
 
 Nioh 3 runs its game logic at a fixed 120 updates per second. If your PC renders fewer than 120 frames per second, some frames get one update and others get two. You see this as small, uneven hitches, mostly when you turn the camera. It happens even at a steady 90 fps.
 
-nioh3fps fixes this. It makes the game run exactly one update per frame you see, sized to the time that actually passed. The game keeps its normal speed, and the camera pans smoothly. At 120 fps and above, nothing changes.
+nioh3fps fixes this. It makes the game run exactly one update per frame you see, sized to the time that actually passed. The game keeps its normal speed, and the camera pans smoothly. If both the average and median frame times over 16 frames are below 8 ms (above 125 FPS), the mod returns to game timing. This leaves a little room for fluctuations around 120 FPS.
 
 ---
 
@@ -29,9 +29,9 @@ The frame rate stays the same. What changes is that every frame now moves the ri
 1. Download **`nioh3fps-<version>.zip`** from the [Releases](../../releases) page.
 2. Open your Nioh 3 folder. In Steam, right-click **Nioh 3 → Manage → Browse local files**.
 3. Copy **`dinput8.dll`** and **`nioh3fps.ini`** into that folder, next to `Nioh3.exe`.
-4. Start the game.
+4. Start the game and turn off frame generation, including any external frame generation tools.
 
-To check that it's running, open `nioh3fps.log` in the same folder and look for the line `STATUS: ACTIVE`.
+To check that it's running, a small **`nioh3fps ON`** badge appears briefly in the top-right corner when the game starts and whenever you press **F10** (configurable via `Indicator=Toast|Always|Off` in `nioh3fps.ini`). You can also open `nioh3fps.log` in the same folder and look for `STATUS: ACTIVE`.
 
 **To uninstall,** delete `dinput8.dll` and `nioh3fps.ini`. The mod never changes any game files.
 
@@ -60,6 +60,8 @@ You can change these keys, along with every other setting, in `nioh3fps.ini`. Ea
 
 ## Things to know
 
+**Fixed in 0.3.2:** restores compatibility with Nioh 3 patch 3.00.01 / 3.0.2.0 (updated clock field offsets, scene check, and consumer signatures), adds an optional top-right status badge (`Indicator=Toast` by default, or `Always` / `Off`), hardens crash-dump shutdown handling, returns to game timing above 125 FPS, and adds experimental `AllowSlowStart=1`.
+
 **Fixed in 0.3.1:** held-button menu scrolling now keeps the game's normal timing,
 including its animations. Gameplay smoothing resumes two seconds after navigation
 stops. The mod also supports Windows thread-storage slots above 63, fixing a
@@ -68,11 +70,14 @@ startup restriction that could leave it passive on some systems.
 **Some systems may run at a slightly different pace.**
 A few game systems count updates instead of measuring time. Once updates follow your frame rate, those systems need adjusting. The mod already handles every one found in the code: character movement and timers, held-button timers, turning speed, and the time-of-day clock. Simple counters that never look at the frame rate can't be found that way. If something feels faster or slower with the fix on, such as stamina or Ki recovery, buffs or hit-stop, compare it with F10 and please open an issue.
 
-**Frame generation works, but some jitter may remain.**
-Generated frames aren't counted, so the game updates once per real frame. That is the correct behaviour. With XeSS Frame Generation (through OptiScaler), the mod still removes most of the stutter: the worst-5% motion error drops from 6.8 ms to 1.5 ms. Without frame generation it drops to 0.6 ms, so motion is smoother still. DLSS Frame Generation hasn't been tested yet. **For the smoothest result, play with frame generation off.**
+**Turn frame generation off before using this mod.** With 2× frame generation, a counter can show 240 FPS while the game renders 120 real frames per second. The mod only sees real frames. Frame generation is unsupported.
 
 **Co-op hasn't been tested live yet.**
 The online switch-off uses the game's own online flag, which was found by reading the code. It hasn't been confirmed in a real co-op session.
+
+**Slow motion near 90 FPS** can happen if the game cannot sustain the 115 updates per second normally required to start smoothing. With frame generation off, try setting `AllowSlowStart=1` in nioh3fps.ini and restarting. This experimental option lowers the minimum to 60 in the game’s 120 Hz mode. Set it back to 0 if timing gets worse.
+
+**Spirit Veins** may still misbehave at lower frame rates. Press F10 before using one and again once you land.
 
 **Physics** already follows real time, so below 120 fps it takes slightly larger steps. You shouldn't notice this.
 
@@ -82,7 +87,7 @@ The online switch-off uses the game's own online flag, which was found by readin
 
 1. If you can, press **F9** at the moment you notice the problem.
 2. Run **`tools/Collect-Nioh3FpsLogs.bat`**. It zips up the log and timing files.
-3. Open an issue, attach the zip, and describe what you saw and when.
+3. Attach the zip to your issue. Confirm frame generation was off and include your FPS limit, measured FPS and what happened. For Spirit Veins, include a map screenshot and say whether F10 helped.
 
 ---
 

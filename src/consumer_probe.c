@@ -8,7 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 enum { CG_FPS,CG_HELPER,CG_XINPUT,CG_XSTEPS,CG_CHROFF,CG_PH,CG_PHOFF,
-       CG_PHRET,CG_PHSTEP,CG_GOV,CG_SETTING,CG_STORE,CG_XACC };
+       CG_PHRET,CG_PHSTEP,CG_GOV,CG_SETTING,CG_STORE_FPS,CG_STORE_REQ,CG_XACC };
+static int is_store_kind(int kind) { return kind==CG_STORE_FPS || kind==CG_STORE_REQ; }
 typedef struct { const char *name,*pattern; int off,kind; } cp_anchor;
 #include "consumer_anchors.h"
 #define CP_ANCHORS (sizeof cp_anchors/sizeof *cp_anchors)
@@ -102,13 +103,13 @@ void consumer_probe_hit(unsigned id,const uint64_t *r,const uint8_t *x,const uin
         __atomic_fetch_add(&calls[path][s],1,__ATOMIC_RELAXED);
         __atomic_fetch_add(&steps[path][s],(uint32_t)reg(r,0),__ATOMIC_RELAXED); return;
     }
-    if (kind==CG_SETTING || kind==CG_STORE) {
+    if (kind==CG_SETTING || is_store_kind(kind)) {
         uintptr_t target=kind==CG_SETTING ? gov_global : (uintptr_t)reg(r,c->base_reg)+c->field;
         if (!target) return;
-        if (kind==CG_STORE && (uintptr_t)reg(r,c->base_reg)!=*(uintptr_t *)g_clock_global) return;
+        if (is_store_kind(kind) && (uintptr_t)reg(r,c->base_reg)!=*(uintptr_t *)g_clock_global) return;
         uint32_t old=*(uint32_t *)target;
         uint32_t value=c->xmm ? *(const uint32_t *)(x+16*c->src_reg) : (uint32_t)reg(r,c->src_reg);
-        if (kind==CG_STORE && c->field==g_resolved.fps && old==value) return;
+        if (is_store_kind(kind) && c->field==g_resolved.fps && old==value) return;
         uintptr_t caller=*(const uintptr_t *)((const uint8_t *)stack+c->caller_offset);
         unsigned type=kind==CG_SETTING ? 0 : c->field==g_resolved.fps ? 1 : 2;
         __atomic_fetch_add(&gov_counts[type][s],1,__ATOMIC_RELAXED);
@@ -132,8 +133,44 @@ void consumer_probe_tick(int64_t now)
 
 static uintptr_t unique(uintptr_t text,size_t n,const char *pattern)
 {
-    aob_t a; uintptr_t p=0;
-    return !aob_parse(pattern,&a) && aob_scan((void *)text,n,&a,&p,1)==1 ? p : 0;
+    uintptr_t p=0;
+    return aob_scan_filter((void *)text,n,pattern,NULL,NULL,&p)==1 ? p : 0;
+}
+static int decode_store_insn(uintptr_t site,int *xmm,int *base_reg,int *src_reg,uint32_t *field)
+{
+    const uint8_t *p=(void *)site; int k=0,rex=0,is_xmm=0;
+    if (p[k]==0xf3) { is_xmm=1; k++; }
+    if ((p[k]&0xf0)==0x40) rex=p[k++];
+    if (is_xmm) { if (p[k++]!=0x0f || p[k++]!=0x11) return 0; }
+    else if (p[k++]!=0x89) return 0;
+    unsigned mod=p[k++];
+    if ((mod&0xc0)!=0x80 || (mod&7)==4) return 0;
+    if (xmm) *xmm=is_xmm;
+    if (base_reg) *base_reg=(mod&7)+((rex&1) ? 8 : 0);
+    if (src_reg) *src_reg=((mod>>3)&7)+((rex&4) ? 8 : 0);
+    if (field) *field=u32((uintptr_t)p+k);
+    return 1;
+}
+static int pred_cp_fps(uintptr_t hit,void *ctx)
+{
+    (void)ctx;
+    return g_resolved.actual_fps && u32(hit+14)==g_resolved.actual_fps;
+}
+static int pred_cp_setting(uintptr_t hit,void *ctx)
+{
+    (void)ctx;
+    return gov_global && relative(hit,2,6)==gov_global;
+}
+static int pred_cp_store(uintptr_t hit,void *ctx)
+{
+    uint32_t want=*(const uint32_t *)ctx,field=0;
+    return want && decode_store_insn(hit,NULL,NULL,NULL,&field) && field==want;
+}
+static int pred_cp_xleaf(uintptr_t hit,void *ctx)
+{
+    (void)ctx;
+    return g_clock_global && g_resolved.eff &&
+        relative(hit,3,7)==g_clock_global && u32(hit+16)==g_resolved.eff;
 }
 static uintptr_t caller_return(uintptr_t text,size_t n,const char *pattern,uintptr_t target)
 {
@@ -355,12 +392,14 @@ int consumer_fix_install(uint8_t *image,size_t size)
     }
     qsort(outer_sites,outer_count,sizeof *outer_sites,site_order);
     for (unsigned i=0;i<CF_PATCHES;i++) {
-        cp_context *c=&fix_contexts[i]; c->match=ts ? unique(ts,tn,cf_patches[i].pattern) : 0;
-        c->site=c->match ? c->match+cf_patches[i].offset : 0;
-        if (c->match && i==0) {
-            /* The X leaf must read the same clock/effective field as P1. */
-            if (relative(c->match,3,7)!=g_clock_global || u32(c->match+16)!=g_resolved.eff) c->match=0;
+        cp_context *c=&fix_contexts[i];
+        if (i==0) {
+            uintptr_t hit=0;
+            c->match=ts && aob_scan_filter((void *)ts,tn,cf_patches[i].pattern,pred_cp_xleaf,NULL,&hit)==1 ? hit : 0;
+        } else {
+            c->match=ts ? unique(ts,tn,cf_patches[i].pattern) : 0;
         }
+        c->site=c->match ? c->match+cf_patches[i].offset : 0;
         c->active=c->match && (i==0 ? entry(c,(void *)cf_x_entry,&x_tramp) :
             place_mid_at(image,size,c,cf_patches[i].name,i,i>=5 ? (void *)cf_menu_leaf : (void *)cf_mid_leaf));
         if (!c->active) ok=0;
@@ -381,20 +420,31 @@ void consumer_probe_install(uint8_t *image,size_t size)
     }
     if (!ts || ts<(uintptr_t)image || ts-(uintptr_t)image>size || tn>size-(ts-(uintptr_t)image)) return;
     for (unsigned i=0;i<CP_ANCHORS;i++) {
-        cp_context *c=&contexts[i]; c->match=unique(ts,tn,cp_anchors[i].pattern);
+        cp_context *c=&contexts[i]; int kind=cp_anchors[i].kind;
+        uintptr_t hit=0;
+        if (kind==CG_FPS) {
+            c->match=aob_scan_filter((void *)ts,tn,cp_anchors[i].pattern,pred_cp_fps,NULL,&hit)==1 ? hit : 0;
+        } else if (kind==CG_SETTING) {
+            c->match=aob_scan_filter((void *)ts,tn,cp_anchors[i].pattern,pred_cp_setting,NULL,&hit)==1 ? hit : 0;
+        } else if (is_store_kind(kind)) {
+            uint32_t want=kind==CG_STORE_FPS ? g_resolved.fps : g_resolved.req;
+            c->match=aob_scan_filter((void *)ts,tn,cp_anchors[i].pattern,pred_cp_store,&want,&hit)==1 ? hit : 0;
+        } else {
+            c->match=unique(ts,tn,cp_anchors[i].pattern);
+        }
         if (!c->match) { log_printf("STATUS: PASSIVE %s (AOB missing/ambiguous)",cp_anchors[i].name); continue; }
         c->site=c->match+cp_anchors[i].off;
+        if (kind==CG_GOV) {
+            uintptr_t p=relative(c->match,3,7);
+            if (p>=(uintptr_t)image && p-(uintptr_t)image<=size-4) gov_global=p;
+        }
     }
     if (contexts[1].match && !cp_helper_decode((void *)contexts[1].match,9,contexts[1].match,contexts[0].match,&helper_ret,&helper_frame))
         log_printf("STATUS: PASSIVE P-G helper (invalid frame/call operand)");
-    if (contexts[4].match) chr_offset=u32(contexts[4].match+0x11);
+    if (contexts[4].match) chr_offset=u32(contexts[4].match+0xc);
     if (contexts[5].match) ph_offset=u32(contexts[5].match+0xf);
     if (contexts[6].match) ph_count_offset=u32(contexts[6].match+3);
     if (contexts[7].match && relative(contexts[7].match,1,5)==contexts[8].match) ph_ret=contexts[7].match+5;
-    if (contexts[9].match) {
-        uintptr_t p=relative(contexts[9].match,3,7);
-        if (p>=(uintptr_t)image && p-(uintptr_t)image<=size-4) gov_global=p;
-    }
     for (unsigned i=0;i<CP_KNOWN;i++) {
         uintptr_t p=caller_return(ts,tn,cp_known_aobs[i],contexts[0].match);
         if (p) known[i]=p;
@@ -413,16 +463,8 @@ void consumer_probe_install(uint8_t *image,size_t size)
                 }
                 c->src_reg=(*(uint8_t *)(c->match+1)>>3)&7;
             }
-            if (kind==CG_STORE) {
-                const uint8_t *p=(void *)c->site; int k=0,rex=0;
-                if (p[k]==0xf3) { c->xmm=1; k++; }
-                if ((p[k]&0xf0)==0x40) rex=p[k++];
-                if (c->xmm) { if (p[k++]!=0x0f || p[k++]!=0x11) continue; }
-                else if (p[k++]!=0x89) continue;
-                unsigned mod=p[k++];
-                if ((mod&0xc0)!=0x80 || (mod&7)==4) continue;
-                c->base_reg=(mod&7)+((rex&1) ? 8 : 0); c->src_reg=((mod>>3)&7)+((rex&4) ? 8 : 0);
-                c->field=u32((uintptr_t)p+k);
+            if (is_store_kind(kind)) {
+                if (!decode_store_insn(c->site,&c->xmm,&c->base_reg,&c->src_reg,&c->field)) continue;
                 if (c->field!=g_resolved.fps && c->field!=g_resolved.req) continue;
             }
             c->active=place_mid(image,size,i);

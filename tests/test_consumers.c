@@ -307,7 +307,7 @@ static void image_tests(const char *path)
         const cf_direct *d=&cf_directs[j]; int index=cf_find(direct_sites,direct_count,known[d->index]);
         CHECK(index>=0 && direct_sites[index].policy==d->policy && direct_sites[index].core==d->core,"every B/B? row resolved %u",d->index);
     }
-    uint8_t clock[0x630]={0}; uintptr_t clockptr=(uintptr_t)clock,saved_global=g_clock_global;
+    uint8_t clock[0x700]={0}; uintptr_t clockptr=(uintptr_t)clock,saved_global=g_clock_global;
     g_clock_global=(uintptr_t)&clockptr; *(int32_t *)(clock+g_resolved.actual_fps)=120;
     g_l3_tick=1; consumer_fix_publish(1.25f,100,1); cf_tick tick=consumer_fix_snapshot();
     CHECK(known[40]==g_base+0x2978676 && effective_fps(known[40],0,120,tick)==120,

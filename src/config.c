@@ -1,5 +1,6 @@
 /* nioh3fps.ini: every key validated; an invalid value falls back to its default and logs a line. */
 #include "common.h"
+#include "overlay.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@ void config_defaults(config_t *c)
     c->fc.scale_max = 2.0;
     c->fc.safe_mode = 0;
     c->log_level = 0;
+    c->indicator = IND_TOAST;
 }
 
 static int get(const wchar_t *path, const wchar_t *key, char *out, size_t n)
@@ -145,6 +147,7 @@ void config_load(const wchar_t *path, config_t *c)
     if (get(path, L"ToggleFile", v, sizeof v)) { if (parse_bool(v, &i)) c->toggle_file = i; else BAD("ToggleFile", v, "expected 0/1"); }
 #endif
     if (get(path, L"Lockstep", v, sizeof v)) { if (parse_bool(v, &i)) c->lockstep = i; else BAD("Lockstep", v, "expected 0/1"); }
+    if (get(path, L"AllowSlowStart", v, sizeof v)) { if (parse_bool(v, &i)) c->allow_slow_start = i; else BAD("AllowSlowStart", v, "expected 0/1"); }
     if (get(path, L"HeartbeatSource", v, sizeof v)) {
         if (!_stricmp(v,"take")) c->heartbeat_source=0;
         else if (!_stricmp(v,"xell_entry")) c->heartbeat_source=1;
@@ -177,6 +180,12 @@ void config_load(const wchar_t *path, config_t *c)
         else if (!_stricmp(v, "Debug")) c->log_level = 1;
         else BAD("LogLevel", v, "expected Info or Debug");
     }
+    if (get(path, L"Indicator", v, sizeof v)) {
+        if (!_stricmp(v, "Off") || !_stricmp(v, "0") || !_stricmp(v, "False") || !_stricmp(v, "No")) c->indicator = IND_OFF;
+        else if (!_stricmp(v, "Toast") || !_stricmp(v, "1") || !_stricmp(v, "True") || !_stricmp(v, "On")) c->indicator = IND_TOAST;
+        else if (!_stricmp(v, "Always")) c->indicator = IND_ALWAYS;
+        else BAD("Indicator", v, "expected Toast, Always or Off");
+    }
     if (c->toggle_key.vk && c->toggle_key.vk == c->dump_key.vk && c->toggle_key.ctrl == c->dump_key.ctrl &&
         c->toggle_key.shift == c->dump_key.shift && c->toggle_key.alt == c->dump_key.alt) {
         log_printf("CONFIG: DumpKey equals ToggleKey; DumpKey disabled");
@@ -191,14 +200,15 @@ void config_log(const config_t *c)
 #ifndef RELEASE
     log_printf("CONFIG: ToggleFile=%d (debug-only, background poll)",c->toggle_file);
 #endif
-    log_printf("CONFIG: Lockstep=%d HeartbeatSource=%s",c->lockstep,
+    log_printf("CONFIG: Lockstep=%d AllowSlowStart=%d HeartbeatSource=%s",c->lockstep,c->allow_slow_start,
                c->heartbeat_source==0 ? "take" : c->heartbeat_source==1 ? "xell_entry" : "xell_exit");
     log_printf("CONFIG: Enabled=%d StartEnabled=%d SafeMode=%d ToggleKey=%s DumpKey=%s MarkerKey=%s",
                c->enabled, c->start_enabled, c->fc.safe_mode, keycombo_str(&c->toggle_key, a, sizeof a),
                keycombo_str(&c->dump_key, b, sizeof b), keycombo_str(&c->marker_key, m, sizeof m));
-    log_printf("CONFIG: TimingMode=%s AvgFrames=%d SmoothK=%.4g ScaleMin=%.4g ScaleMax=%.4g LogLevel=%s",
+    log_printf("CONFIG: TimingMode=%s AvgFrames=%d SmoothK=%.4g ScaleMin=%.4g ScaleMax=%.4g LogLevel=%s Indicator=%s",
                c->fc.mode == TM_RAW ? "Raw" : "Smooth", c->fc.avg_frames, c->fc.smooth_k,
-               c->fc.scale_min, c->fc.scale_max, c->log_level ? "Debug" : "Info");
+               c->fc.scale_min, c->fc.scale_max, c->log_level ? "Debug" : "Info",
+               c->indicator == IND_ALWAYS ? "Always" : c->indicator == IND_TOAST ? "Toast" : "Off");
 #if PROBE_BUILD
     log_printf("CONFIG: verbose diagnostics build; S2L scaling still follows the lockstep runtime decision");
 #endif

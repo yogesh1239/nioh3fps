@@ -1,5 +1,6 @@
 #ifndef RELEASE
 #include "common.h"
+#include "overlay.h"
 #include "toggle_file.h"
 #include <wchar.h>
 static DWORD WINAPI toggle_thread(void *arg)
@@ -17,6 +18,7 @@ static DWORD WINAPI toggle_thread(void *arg)
             int state=toggle_file_edge(&edges,attrs!=INVALID_FILE_ATTRIBUTES && !(attrs&FILE_ATTRIBUTE_DIRECTORY));
             if (state>=0) {
                 InterlockedExchange(&g_toggle,state); /* H1 already latches this at its tick boundary. */
+                overlay_notify(state ? OV_ON : OV_OFF);
                 log_printf("TOGGLE file %s",state ? "ON" : "OFF");
             }
         }

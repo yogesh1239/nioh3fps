@@ -32,7 +32,7 @@ endif
 
 SRC     := src/proxy.c src/init.c src/hooks.c src/factor.c src/stubs.c src/config.c src/logring.c \
            src/trace.c src/writer.c src/probe.c src/crash.c src/aob.c src/sysinfo.c src/resolve.c src/gate.c src/heartbeat.c src/lockstep.c \
-           src/consumer_probe.c src/consumer_math.c
+           src/consumer_probe.c src/consumer_math.c src/overlay.c
 ifneq ($(RELEASE),1)
 SRC     += src/toggle_file.c
 endif
@@ -63,7 +63,7 @@ $(BDIR)/obj/mh/%.o: $(MH)/src/%.c
 
 $(BDIR)/unstripped/dinput8.dll: $(OBJ) src/dinput8.def
 	@mkdir -p $(BDIR)/unstripped
-	$(CC) $(LDFLAGS) -o $@ $(OBJ) src/dinput8.def -Wl,-Map=$(BDIR)/dinput8.map -luser32 -lkernel32
+	$(CC) $(LDFLAGS) -o $@ $(OBJ) src/dinput8.def -Wl,-Map=$(BDIR)/dinput8.map -luser32 -lgdi32 -lkernel32
 
 $(BDIR)/dinput8.dll: $(BDIR)/unstripped/dinput8.dll
 	$(STRIP) -s -o $@ $<
@@ -107,18 +107,26 @@ build/test_heartbeat.exe: tests/test_heartbeat.c src/heartbeat.c src/heartbeat_l
 build/test_resolve.exe: tests/test_resolve.c src/resolve.c src/aob.c src/anchors.h src/resolve.h
 	$(CC) $(CFLAGS) -o $@ tests/test_resolve.c src/resolve.c src/aob.c
 
+build/test_crash.exe: tests/test_crash.c src/crash.c $(HDR)
+	$(CC) $(CFLAGS) -o $@ tests/test_crash.c
+
 build/test_gate.exe: tests/test_gate.c src/gate.c src/gate.h src/factor.c src/factor.h
 	$(CC) $(CFLAGS) -o $@ tests/test_gate.c src/gate.c src/factor.c
 
 build/test_consumers.exe: tests/test_consumers.c tests/test_thunk.c src/consumer_probe.c src/consumer_math.c src/consumer_thunk.S src/probe.c $(HDR) $(patsubst $(MH)/src/%.c,build/obj/mh/%.o,$(MHSRC))
 	$(CC) $(CFLAGS) -o $@ tests/test_consumers.c src/consumer_math.c src/consumer_thunk.S src/probe.c src/probe_thunk.S src/aob.c src/resolve.c src/stubs.c $(patsubst $(MH)/src/%.c,build/obj/mh/%.o,$(MHSRC))
 
-TESTS := build/test_factor.exe build/test_unwind.exe build/test_thunk.exe build/test_stubs.exe build/test_trace.exe          build/test_probecsv.exe build/test_resolve.exe build/test_gate.exe build/test_heartbeat.exe build/test_lockstep.exe build/test_consumers.exe build/smoke_host.exe
+build/test_overlay.exe: tests/test_overlay.c src/overlay.c src/overlay.h src/config.c src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_overlay.c src/config.c -luser32 -lgdi32
+
+TESTS := build/test_crash.exe build/test_overlay.exe build/test_factor.exe build/test_unwind.exe build/test_thunk.exe build/test_stubs.exe build/test_trace.exe          build/test_probecsv.exe build/test_resolve.exe build/test_gate.exe build/test_heartbeat.exe build/test_lockstep.exe build/test_consumers.exe build/smoke_host.exe
 
 test: $(TESTS) all
+	build/test_overlay.exe
 	build/test_consumers.exe "$(EXE)"
 	build/test_resolve.exe "$(EXE)"
 	build/test_gate.exe
+	build/test_crash.exe
 	build/test_lockstep.exe "$(EXE)"
 	build/test_lockstep.exe "$(EXE)" expanded
 	build/test_heartbeat.exe "$(EXE)"

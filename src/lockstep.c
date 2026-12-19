@@ -260,7 +260,15 @@ int lockstep_h1(uint8_t *clk,void *worker,DWORD tid)
     int64_t now=qpc_now();
     /* Held menu navigation needs native timers and animation steps together. */
     int menu_clear=!menu || (now>=menu && now-menu>=2*g_qpf);
-    in.conditions=basic && menu_clear && hb>0 && now>=hb && now-hb<g_qpf/10 && median>0 && g_render_tid &&
+    /* A 240 FPS limiter can deliver two frames per native update. Use the
+       whole interval window so a single short frame doesn't switch modes. */
+    int64_t span=0;
+    for (unsigned j=0;j<interval_n;j++) span+=intervals[j];
+    int high_rate=interval_n==16 && median*125<g_qpf && span*125<16*g_qpf;
+    /* Revalidate after fast rendering, even if a hitch skews the next window. */
+    if (high_rate) { G.baseline_start=0; G.baseline_ok=0; }
+    in.allow_slow_start=g_cfg.allow_slow_start;
+    in.conditions=basic && !high_rate && menu_clear && hb>0 && now>=hb && now-hb<g_qpf/10 && median>0 && g_render_tid &&
         first_beat && last_beat-first_beat>=2*g_qpf && (!conflict || now-conflict>=2*g_qpf);
     in.tid=tid; in.paired_tid=(uint32_t)ptid;
     in.previous_h2=last_update_tid()==(DWORD)ptid ? (int)pairs : 0;

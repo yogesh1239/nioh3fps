@@ -15,6 +15,7 @@ typedef struct {
     uint32_t tid, paired_tid;
     int64_t now, qpf, median_interval;
     int32_t online_flag;
+    int allow_slow_start;
 } gate_input;
 typedef struct {
     void *ctx;
