@@ -60,7 +60,11 @@ You can change these keys, along with every other setting, in `nioh3fps.ini`. Ea
 
 ## Things to know
 
-**Fixed in 0.3.2:** restores compatibility with Nioh 3 patch 3.00.01 / 3.0.2.0 (updated clock field offsets, scene check, and consumer signatures), adds an optional top-right status badge (`Indicator=Toast` by default, or `Always` / `Off`), hardens crash-dump shutdown handling, returns to game timing above 125 FPS, and adds experimental `AllowSlowStart=1`.
+**Experimental: above 120 FPS.** The game stops at 120 updates per second. `MaxFPS` in `nioh3fps.ini` raises that to at most 240 during normal gameplay. It is off by default (120 leaves the limit alone) and has had little testing, so stay offline when you raise it. Rumble, the cursor hiding itself and a few short fades count updates, so they can run up to twice as fast at 240. Details: [docs/UNCAPPED.md](docs/UNCAPPED.md).
+
+**CPU savings.** Four small fixes for wasted CPU work in game version 3.1.1.0, each with its own switch (`CpuSprites`, `CpuScenery`, `CpuJobs`, `CpuWindow`). They do nothing on other versions. They are on by default. F10 does not switch them.
+
+**Fixed in 0.3.2:** restores compatibility with Nioh 3 patch 3.00.01 / 3.0.2.0 (updated clock field offsets, scene check, and consumer signatures), adds an optional top-right status badge (`Indicator=Toast` by default, or `Always` / `Off`), hardens crash-dump shutdown handling, returns to game timing above 125 FPS (unless `MaxFPS` is raised), and adds experimental `AllowSlowStart=1`.
 
 **Fixed in 0.3.1:** held-button menu scrolling now keeps the game's normal timing,
 including its animations. Gameplay smoothing resumes two seconds after navigation

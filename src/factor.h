@@ -12,6 +12,7 @@ typedef struct {
     double scale_min;   /* [0.5, 1.0] */
     double scale_max;   /* [1.0, 2.0] */
     int    safe_mode;
+    int    uncapped;    /* MaxFPS above 120 and its hook placed (Raw only) */
 } factor_cfg;
 
 typedef struct {
@@ -21,6 +22,7 @@ typedef struct {
     double  hist[FACTOR_HIST_MAX];
     int     hist_n, hist_pos;
     double  debt;        /* seconds owed to the game */
+    int     short_wait;  /* the limiter wait before this tick was shortened (MaxFPS) */
     float   r;           /* stored as a 32-bit float, like the data page */
     double  time_lost, time_gained;
 } factor_state;

@@ -72,17 +72,36 @@ static LONG CALLBACK hb_guard(EXCEPTION_POINTERS *ep)
     guard_pump=0; guard_hits++; now++; render_take();
     return EXCEPTION_CONTINUE_EXECUTION;
 }
-static uint8_t scene(void) { return 0; }
+static int in_scene; static uint8_t scene(void) { return (uint8_t)in_scene; }
+/* MaxFPS model: the game's limiter, a render thread and a running total of game time. */
+static struct { int on,fps,work,render,random; int64_t prev; double lead,lead2,peak,peak2; int64_t h1,h2; } P;
+static unsigned rnd(void) { static unsigned x=2463534242u; x^=x<<13; x^=x>>17; x^=x<<5; return x; }
+static void pace_h2(void)
+{
+    if (!P.on || nested) return;
+    P.lead2+=(double)*g_stubs.r2*g_qpf/P.fps-(double)(now-P.h2); P.h2=now;
+    if (P.lead2>P.peak2) P.peak2=P.lead2;
+}
+static void pace_wait(void)
+{
+    if (!P.on) return;
+    int64_t native=g_qpf/P.fps, until=P.prev+(g_cfg.fc.uncapped ? lockstep_period(native) : native); /* no hook at 120 */
+    now+=P.work+(P.random ? rnd()%P.random : 0);
+    if (now<until) now=until;
+    P.prev=now;
+}
 static uint64_t clock_original(void *a1,void *a2,void *a3,void *a4)
 { CHECK(a1==clk && a2==worker && a3==(void *)3 && a4==(void *)4); if (!nested) seen_r1=*g_stubs.r1; return 0xaabbccdd11223344ull; }
 static uint64_t update_original(void *a1,void *a2,void *a3,void *a4)
-{ (void)a1; if (overlap_check) CHECK(gate_tls_get()==1); CHECK(a2==S && a3==(void *)3 && a4==(void *)4); if (!nested) seen_r2=*g_stubs.r2; return 0x88776655; }
+{ (void)a1; pace_h2(); if (overlap_check) CHECK(gate_tls_get()==1); CHECK(a2==S && a3==(void *)3 && a4==(void *)4); if (!nested) seen_r2=*g_stubs.r2; return 0x88776655; }
 static uint64_t publish_original(void *a1,void *a2,void *a3,void *a4)
 { (void)a2; (void)a3; (void)a4; CHECK(a1==mailbox); return 17; }
 static uint64_t frame_original(void *a1,void *a2,void *a3,void *a4)
 {
     (void)a1; (void)a2; (void)a3; (void)a4;
+    if (P.on && P.random) now+=rnd()%P.random; /* H2 falls anywhere early in the tick */
     h2_detour(NULL,S,(void *)3,(void *)4);
+    pace_wait();
     if (publish_enabled) publish_detour(mailbox,worker,NULL,NULL);
     if (emit) render_take();
     return 23;
@@ -307,6 +326,79 @@ static void take_hitch_tests(void)
         }
         CHECK(observed_hitches==hitches && relatch_logs==logs);
     }
+}
+static void pace_tick(void)
+{
+    if (P.render) { emit=0; if (!arrival) arrival=now+P.render+(P.random ? rnd()%P.random : 0); if (now>=arrival) { render_take(); arrival=0; } }
+    else emit=1;
+    CHECK(h1_detour(clk,worker,(void *)3,(void *)4)==0xaabbccdd11223344ull);
+    P.lead+=(double)seen_r1*g_qpf/P.fps-(double)(now-P.h1); P.h1=now;
+    if (P.lead>P.peak) P.peak=P.lead;
+    CHECK(frame_detour(NULL,worker,NULL,NULL)==23);
+}
+static void pace_zero(void) { P.lead=P.lead2=P.peak=P.peak2=0; }
+static void pace_start(int max_fps)
+{
+    take_reset(); online_obj[1]=0; clk[24]=0; in_scene=0; arrival=0;
+    *(int32_t *)(clk+8)=*(int32_t *)(clk+12)=*(int32_t *)S=120;
+    g_cfg.max_fps=max_fps; g_cfg.fc.uncapped=max_fps>120; g_toggle=publish_enabled=1;
+    memset(&P,0,sizeof P); P.on=1; P.fps=120; P.work=100; P.prev=P.h1=P.h2=now;
+    pace_tick(); CHECK(!g_l3_tick);
+    for (int j=0;j<600 && !g_l3_tick;j++) { pace_tick(); CHECK(g_l3_tick || !g_short_wait); }
+    CHECK(g_l3_tick);
+    pace_tick(); pace_zero();
+}
+static void pace_tests(void)
+{
+    static const int rates[]={120,144,165,180,200,239,240};
+    for (unsigned k=0;k<sizeof rates/sizeof *rates;k++) {
+        /* Full speed: the exact rate, and game time equal to real time on both clocks. */
+        pace_start(rates[k]); int64_t start=now; int n=0;
+        while (now-start<10*g_qpf) { pace_tick(); CHECK(g_l3_tick && g_short_wait==(rates[k]>120)); n++; }
+        CHECK(fabs(n/10.0-(double)g_qpf/((g_qpf+rates[k]-1)/rates[k]))<.2);
+        CHECK(fabs(P.lead)<2 && fabs(P.lead2)<2 && P.peak<2 && P.peak2<2);
+        /* Uneven frames slower than the limit: still never ahead by more than one half step. */
+        P.render=350; P.random=500; pace_zero(); start=now; LONG backoff_epoch=g_factor_epoch;
+        while (now-start<20*g_qpf) { pace_tick(); CHECK(g_l3_tick); }
+        CHECK(g_factor_epoch==backoff_epoch);
+        if (rates[k]>120) CHECK(P.peak<=500 && P.peak2<=500 && P.lead<=500 && P.lead2<=500 && P.lead>-1000 && P.lead2>-1000);
+    }
+    /* Every way back to 120. The first tick after it already waits the full time, and neither
+       clock gets ahead of real time, except by where H2 falls inside its own tick. */
+    enum { MENU,PAUSE,SCENE,ONLINE,TOGGLE,RATE,STALL,DOUBLE,BYPASS,OVERLAP,LOCKSTEP,RELATCH,PATHS };
+    for (int path=0;path<PATHS;path++) for (int random=0;random<=60;random+=60) {
+        pace_start(240); P.random=random;
+        for (int j=0;j<300;j++) pace_tick();
+        CHECK(g_l3_tick && g_short_wait); pace_zero();
+        void *box=mailbox; DWORD tid=render_tid; int off=0;
+        for (int j=0;j<260;j++) {
+            if (path==MENU) lockstep_menu_seen();
+            if (path==PAUSE) clk[24]=1;
+            if (path==SCENE) in_scene=1;
+            if (path==ONLINE) online_obj[1]=1;
+            if (path==TOGGLE) g_toggle=0;
+            if (path==LOCKSTEP) g_cfg.lockstep=0;
+            if (path==RATE && !j) { *(int32_t *)(clk+8)=*(int32_t *)S=60; P.fps=60; }
+            if (path==STALL) { P.render=1000000; arrival=0; }
+            if (path==DOUBLE) render_take();
+            if (path==RELATCH) { mailbox=(void *)0x777777; render_tid=1777; }
+            if (path==OVERLAP && !j) g_ovl_h1_total++;
+            if (path==BYPASS && !j) { /* a frame with no H1: H2 only, then the native wait */
+                CHECK(frame_detour(NULL,worker,NULL,NULL)==23 && !g_short_wait);
+            }
+            pace_tick();
+            if (!g_l3_tick && !off) {
+                off=1+j; CHECK(!g_short_wait);
+                CHECK(path==STALL || path==DOUBLE || path==RELATCH || !j);
+            }
+            if (off && j<230) CHECK(!g_l3_tick && !g_short_wait); /* one-off causes may arm again after 2 s */
+        }
+        CHECK(off && off<=(path==RELATCH ? 60 : 24));
+        CHECK(P.peak<=1.5+random && P.peak2<=1.5+random);
+        CHECK(P.peak<=1.5 || random);
+        g_cfg.lockstep=1; mailbox=box; render_tid=tid;
+    }
+    g_cfg.fc.uncapped=0; g_cfg.max_fps=120; memset(&P,0,sizeof P); arrival=0; in_scene=0;
 }
 static HANDLE publish_go[4];
 static DWORD WINAPI publish_worker(void *ctx)
@@ -573,7 +665,7 @@ int main(int argc,char **argv)
     if (argc>2) while (g_gate_tls<NATIVE_TLS_INLINE) { owned[nowned++]=g_gate_tls; g_gate_tls=TlsAlloc(); }
     CHECK(g_gate_tls!=TLS_OUT_OF_INDEXES);
     g_qpc_fn=(void *)render_qpc;
-    g_cfg.lockstep=1; g_cfg.fc=(factor_cfg){TM_RAW,8,.2,.5,2,0};
+    g_cfg.lockstep=1; g_cfg.fc=(factor_cfg){TM_RAW,8,.2,.5,2,0,0};
     g_resolved.fps=8; g_resolved.actual_fps=12; g_resolved.req=16; g_resolved.eff=20;
     g_resolved.pause_a=24; g_resolved.pause_b=25;
     g_resolved.online=1; g_resolved.online_global=(uintptr_t)&online_ptr; g_resolved.online_offset=4;
@@ -758,6 +850,7 @@ int main(int argc,char **argv)
     sleep_stub_tests(argv[1]);
     take_latch_tests();
     take_rate_tests();
+    pace_tests();
     take_hitch_tests();
     publish_diagnostic_tests();
     xell_latch_tests();

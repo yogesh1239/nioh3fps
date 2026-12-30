@@ -408,13 +408,15 @@ static void summary(double secs)
     /* Keep publisher diagnostics on a companion GATE line: the text ring's
        fixed 496-byte slots cannot hold both summaries without truncation. */
     static uint64_t last_publish_calls, last_publish_owned;
+    static LONG64 last_short; LONG64 shorts=InterlockedCompareExchange64(&g_short_waits,0,0);
     publish_diagnostics pd; lockstep_publish_snapshot(&pd);
     wlog("GATE %.1fs: publish calls=%llu owned=%llu tid0=%lu tls0=%d tid1=%lu tls1=%d "
-         "tid2=%lu tls2=%d tid3=%lu tls3=%d mb=%p",
+         "tid2=%lu tls2=%d tid3=%lu tls3=%d mb=%p maxfps waits=%lld",
          secs,(unsigned long long)(pd.calls-last_publish_calls),(unsigned long long)(pd.owned-last_publish_owned),
          (unsigned long)pd.tid[0],pd.tls[0],(unsigned long)pd.tid[1],pd.tls[1],
-         (unsigned long)pd.tid[2],pd.tls[2],(unsigned long)pd.tid[3],pd.tls[3],(void *)pd.mailbox);
-    last_publish_calls=pd.calls; last_publish_owned=pd.owned;
+         (unsigned long)pd.tid[2],pd.tls[2],(unsigned long)pd.tid[3],pd.tls[3],(void *)pd.mailbox,
+         (long long)(shorts-last_short));
+    last_short=shorts; last_publish_calls=pd.calls; last_publish_owned=pd.owned;
     static const char *pn[2] = { "H1/P1", "H2/P2" };
     char line[480];
     for (int k = 0; k < 2; k++) {

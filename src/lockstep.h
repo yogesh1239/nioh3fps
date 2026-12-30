@@ -3,8 +3,8 @@
 #include "heartbeat.h"
 #include "gate.h"
 extern int g_l2_ready;
-extern volatile LONG g_l3_tick, g_factor_epoch;
-extern volatile LONG64 g_sleep_polls, g_sleep_qpc;
+extern volatile LONG g_l3_tick, g_factor_epoch, g_short_wait;
+extern volatile LONG64 g_short_waits, g_sleep_polls, g_sleep_qpc;
 extern void *publish_tramp, *frame_tramp, *xell_tramp;
 extern uintptr_t g_xell_return;
 extern void (WINAPI *g_native_sleep)(DWORD);
@@ -16,6 +16,7 @@ int lockstep_h1(uint8_t *clk, void *worker, DWORD tid);
 int lockstep_h2(DWORD tid); /* paired first H2 only; bypass paths stay unscaled */
 void lockstep_init(void);
 void lockstep_menu_seen(void);
+int64_t lockstep_period(int64_t native); /* limiter hook, once per frame: the wait to use */
 typedef struct {
     uint64_t calls, owned; /* cumulative; writer reports ten-second deltas */
     uintptr_t mailbox; /* last argument at entry, including unowned calls */

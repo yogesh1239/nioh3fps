@@ -6,6 +6,7 @@
 #include "consumer_fix.h"
 #include "overlay.h"
 #include "toggle_file.h"
+#include "cpu_fix.h"
 #include "MinHook.h"
 #include <stdio.h>
 #include <string.h>
@@ -148,6 +149,8 @@ static DWORD WINAPI init_thread(LPVOID arg)
     if (!g_cfg.enabled) { log_printf("STATUS: DISABLED BY CONFIG"); return 0; }
     if (crash_init()) log_printf("CRASH: handler setup unavailable");
     if (!wait_ready()) return 0;
+    if (text_readable()) cpu_fix_install();
+    else log_printf("STATUS: CPU fixes PASSIVE (game code unreadable)");
     for (int i=0;i<A_COUNT;i++) log_printf("AOB %s: hits=%d RVA=0x%llX (hint 0x%X) crc32=%08X",resolve_name(i),g_resolved.hits[i],
         (unsigned long long)(g_resolved.match[i] ? g_resolved.match[i]-g_base : 0),
         resolve_hint(i),
@@ -187,7 +190,7 @@ static DWORD WINAPI init_thread(LPVOID arg)
     sp.alloc=alloc_near(g_base,2*STUB_PAGE); if (!sp.alloc) { passive("no nearby stub pages"); return 0; }
     sp.p1_return=g_resolved.hook[A_P1]+16; sp.p2_return=g_resolved.hook[A_P2]+17;
     if (stubs_build(&sp,&g_stubs,why,sizeof why)) { passive(why); return 0; }
-    stubs_s2l(&sp,&g_stubs,g_resolved.req,g_resolved.eff,g_gate_tls,&g_gate_tls_failed);
+    stubs_s2l(&sp,&g_stubs,g_resolved.req,g_resolved.eff,g_gate_tls,&g_gate_tls_failed,g_cfg.max_fps>120);
     if (!finalize(sp.alloc,g_stubs.table,g_stubs.count)) { passive("stub protection/unwind registration failed"); return 0; }
     hooks_init_state();
     MH_STATUS st=MH_Initialize(); if (st!=MH_OK) { passive(MH_StatusToString(st)); return 0; }
@@ -243,6 +246,9 @@ static DWORD WINAPI init_thread(LPVOID arg)
     } else log_printf("STATUS: PROBES PASSIVE (allocation)");
     consumer_probe_install((void *)g_base,image_size);
     if (!consumer_fix_install((void *)g_base,image_size)) g_l2_ready=0;
+    if (g_l2_ready && g_cfg.max_fps>120) g_cfg.fc.uncapped=pace_install((void *)g_base,image_size);
+    log_printf("STATUS: MAXFPS %d %s",g_cfg.max_fps,g_cfg.max_fps<=120 ? "(game limit)" :
+        g_cfg.fc.uncapped ? "ACTIVE (while armed)" : "PASSIVE (stays 120)");
     st=MH_EnableHook(MH_ALL_HOOKS);
     if (st!=MH_OK) { MH_DisableHook(MH_ALL_HOOKS); g_l2_ready=0; passive(MH_StatusToString(st)); return 0; }
     g_status_active=1;

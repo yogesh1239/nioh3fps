@@ -16,6 +16,18 @@ static factor_state g_st1, g_st2;   /* touched only inside the non-overlapping s
 
 typedef uint64_t (*fn4_t)(void *, void *, void *, void *);
 
+static void factor_epoch(factor_state *s, LONG *epoch)
+{
+    LONG current=InterlockedCompareExchange(&g_factor_epoch,0,0);
+    int short_wait=(int)InterlockedCompareExchange(&g_short_wait,0,0);
+    if (*epoch!=current) {
+        factor_state old=*s;
+        factor_init(s); s->time_lost=old.time_lost; s->time_gained=old.time_gained; *epoch=current;
+        if (short_wait) { s->qpc_prev=old.qpc_prev; s->debt=old.debt; } /* still needed to measure this tick */
+    }
+    s->short_wait=short_wait;
+}
+
 uint64_t h1_detour(uint8_t *clk, void *a2, void *a3, void *a4)
 {
     if (gate_tls_get()==1) return ((fn4_t)h1_tramp)(clk,a2,a3,a4);
@@ -49,11 +61,7 @@ uint64_t h1_detour(uint8_t *clk, void *a2, void *a3, void *a4)
     } else {
         int en = g_l3_tick != 0;
         static LONG epoch;
-        LONG current=InterlockedCompareExchange(&g_factor_epoch,0,0);
-        if (epoch!=current) {
-            double lost=g_st1.time_lost, gained=g_st1.time_gained;
-            factor_init(&g_st1); g_st1.time_lost=lost; g_st1.time_gained=gained; epoch=current;
-        }
+        factor_epoch(&g_st1,&epoch);
         factor_out o;
         float rv = factor_update(&g_st1, &g_cfg.fc, now, g_qpf, r->fps_a, en, &o);
         *g_stubs.r1 = rv;
@@ -112,11 +120,7 @@ uint64_t h2_detour(void *self, uint8_t *S, void *a3, void *a4)
     } else {
         int en = paired_en;
         static LONG epoch;
-        LONG current=InterlockedCompareExchange(&g_factor_epoch,0,0);
-        if (epoch!=current) {
-            double lost=g_st2.time_lost, gained=g_st2.time_gained;
-            factor_init(&g_st2); g_st2.time_lost=lost; g_st2.time_gained=gained; epoch=current;
-        }
+        factor_epoch(&g_st2,&epoch);
         factor_out o;
         float rv = factor_update(&g_st2, &g_cfg.fc, now, g_qpf, r->fps_a, en, &o);
         *g_stubs.r2 = rv;

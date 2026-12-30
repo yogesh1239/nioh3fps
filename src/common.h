@@ -30,6 +30,8 @@ typedef struct {
     factor_cfg fc;             /* TimingMode, AvgFrames, SmoothK, ScaleMin, ScaleMax, SafeMode */
     int        log_level;      /* 0 = Info, 1 = Debug */
     int        indicator;      /* 0 = Off, 1 = Toast (default), 2 = Always */
+    int        max_fps;        /* MaxFPS: 120 = the game's own limit */
+    int        cpu[4];         /* CpuSprites, CpuScenery, CpuJobs, CpuWindow */
     int        ini_found;
 } config_t;
 

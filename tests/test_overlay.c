@@ -94,6 +94,23 @@ static void test_config(void)
         CHECK(c.indicator == cases[i].want, "Indicator parsed expected value");
         CHECK((g_bad_logs > before) == cases[i].bad, "Indicator invalid warning matches");
     }
+    const struct { const char *text; int fps,bad; } rates[] = {
+        {"", 120, 0}, {"MaxFPS=120", 120, 0}, {"MaxFPS=165", 165, 0}, {"MaxFPS=240 ; comment", 240, 0},
+        {"MaxFPS=119", 120, 1}, {"MaxFPS=241", 120, 1}, {"MaxFPS=fast", 120, 1},
+        {"MaxFPS=240\nTimingMode=Smooth", 120, 0}, {"MaxFPS=240\nScaleMin=0.8", 150, 0},
+        {"MaxFPS=240\nScaleMin=1", 120, 0}, {"CpuJobs=0", 120, 0},
+    };
+    for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        FILE *f = _wfopen(path, L"w");
+        if (!f) continue;
+        fprintf(f, "[nioh3fps]\n%s\n", rates[i].text);
+        fclose(f);
+        int before = g_bad_logs;
+        config_load(path, &c);
+        CHECK(c.max_fps == rates[i].fps && !c.fc.uncapped, rates[i].text);
+        CHECK((g_bad_logs > before) == rates[i].bad, rates[i].text);
+        CHECK(c.cpu[0] && c.cpu[1] && c.cpu[2] == (i != 10) && c.cpu[3], "CPU switches default on, set one by one");
+    }
     DeleteFileW(path);
 }
 

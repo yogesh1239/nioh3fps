@@ -27,6 +27,8 @@ void config_defaults(config_t *c)
     c->fc.safe_mode = 0;
     c->log_level = 0;
     c->indicator = IND_TOAST;
+    c->max_fps = 120;
+    for (int i = 0; i < 4; i++) c->cpu[i] = 1;
 }
 
 static int get(const wchar_t *path, const wchar_t *key, char *out, size_t n)
@@ -175,6 +177,21 @@ void config_load(const wchar_t *path, config_t *c)
     if (get(path, L"ScaleMax", v, sizeof v)) {
         if (parse_double(v, &d) && d >= 1.0 && d <= 2.0) c->fc.scale_max = d; else BAD("ScaleMax", v, "range [1.0, 2.0]");
     }
+    if (get(path, L"MaxFPS", v, sizeof v)) {
+        if (parse_int(v, &i) && i >= 120 && i <= 240) c->max_fps = i; else BAD("MaxFPS", v, "range [120, 240]");
+    }
+    if (c->max_fps > 120 && c->fc.mode != TM_RAW) {
+        log_printf("CONFIG: MaxFPS needs TimingMode=Raw; using 120");
+        c->max_fps = 120;
+    }
+    if (c->max_fps > 120 / c->fc.scale_min) {
+        c->max_fps = (int)(120 / c->fc.scale_min);
+        log_printf("CONFIG: MaxFPS limited to %d by ScaleMin=%.4g", c->max_fps, c->fc.scale_min);
+    }
+    static const wchar_t *const cpu[] = { L"CpuSprites", L"CpuScenery", L"CpuJobs", L"CpuWindow" };
+    for (int n = 0; n < 4; n++) if (get(path, cpu[n], v, sizeof v)) {
+        if (parse_bool(v, &i)) c->cpu[n] = i; else log_printf("CONFIG: %ls=%s invalid (expected 0/1); using default", cpu[n], v);
+    }
     if (get(path, L"LogLevel", v, sizeof v)) {
         if (!_stricmp(v, "Info")) c->log_level = 0;
         else if (!_stricmp(v, "Debug")) c->log_level = 1;
@@ -209,6 +226,8 @@ void config_log(const config_t *c)
                c->fc.mode == TM_RAW ? "Raw" : "Smooth", c->fc.avg_frames, c->fc.smooth_k,
                c->fc.scale_min, c->fc.scale_max, c->log_level ? "Debug" : "Info",
                c->indicator == IND_ALWAYS ? "Always" : c->indicator == IND_TOAST ? "Toast" : "Off");
+    log_printf("CONFIG: MaxFPS=%d CpuSprites=%d CpuScenery=%d CpuJobs=%d CpuWindow=%d",
+               c->max_fps, c->cpu[0], c->cpu[1], c->cpu[2], c->cpu[3]);
 #if PROBE_BUILD
     log_printf("CONFIG: verbose diagnostics build; S2L scaling still follows the lockstep runtime decision");
 #endif

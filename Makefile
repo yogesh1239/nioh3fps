@@ -11,6 +11,8 @@ STRIP   := strip
 OBJDUMP := objdump
 PYTHON  := python
 EXE     ?= G:/SteamLibrary/steamapps/common/Nioh3/Nioh3.exe.unpacked.exe
+# the CPU fixes are for 3.1.1.0 only
+CPUEXE  ?= G:/Mods/nioh3_unpacked/Nioh3.exe.unpacked.exe
 PROBECSV ?= docs/s05/probe_targets.csv
 RELEASE ?= 0
 BDIR    := $(if $(filter 1,$(RELEASE)),build/release,build)
@@ -33,13 +35,13 @@ endif
 
 SRC     := src/proxy.c src/init.c src/hooks.c src/factor.c src/stubs.c src/config.c src/logring.c \
            src/trace.c src/writer.c src/probe.c src/crash.c src/aob.c src/sysinfo.c src/resolve.c src/gate.c src/heartbeat.c src/lockstep.c \
-           src/consumer_probe.c src/consumer_math.c src/overlay.c
+           src/consumer_probe.c src/consumer_math.c src/overlay.c src/cpu_fix.c
 ifneq ($(RELEASE),1)
 SRC     += src/toggle_file.c
 endif
-ASM     := src/probe_thunk.S src/heartbeat_leaf.S src/consumer_thunk.S
+ASM     := src/probe_thunk.S src/heartbeat_leaf.S src/consumer_thunk.S src/cpu_walk.S
 MHSRC   := $(MH)/src/buffer.c $(MH)/src/hook.c $(MH)/src/trampoline.c $(MH)/src/hde/hde64.c
-OBJ     := $(patsubst src/%.c,$(BDIR)/obj/%.o,$(SRC)) $(BDIR)/obj/probe_thunk.o $(BDIR)/obj/heartbeat_leaf.o $(BDIR)/obj/consumer_thunk.o $(BDIR)/obj/version.o \
+OBJ     := $(patsubst src/%.c,$(BDIR)/obj/%.o,$(SRC)) $(BDIR)/obj/probe_thunk.o $(BDIR)/obj/heartbeat_leaf.o $(BDIR)/obj/consumer_thunk.o $(BDIR)/obj/cpu_walk.o $(BDIR)/obj/version.o \
            $(patsubst $(MH)/src/%.c,$(BDIR)/obj/mh/%.o,$(MHSRC))
 HDR     := $(wildcard src/*.h)
 
@@ -127,9 +129,14 @@ build/test_consumers.exe: tests/test_consumers.c tests/test_thunk.c src/consumer
 build/test_overlay.exe: tests/test_overlay.c src/overlay.c src/overlay.h src/config.c src/common.h
 	$(CC) $(CFLAGS) -o $@ tests/test_overlay.c src/config.c -luser32 -lgdi32
 
-TESTS := build/test_crash.exe build/test_overlay.exe build/test_factor.exe build/test_unwind.exe build/test_thunk.exe build/test_stubs.exe build/test_trace.exe          build/test_probecsv.exe build/test_resolve.exe build/test_gate.exe build/test_heartbeat.exe build/test_lockstep.exe build/test_consumers.exe build/smoke_host.exe
+build/test_cpu_fix.exe: tests/test_cpu_fix.c src/cpu_fix.c src/cpu_walk.S src/cpu_patches.h $(HDR)
+	$(CC) $(CFLAGS) -o $@ tests/test_cpu_fix.c src/cpu_walk.S -luser32
+
+TESTS := build/test_cpu_fix.exe build/test_crash.exe build/test_overlay.exe build/test_factor.exe build/test_unwind.exe build/test_thunk.exe build/test_stubs.exe build/test_trace.exe          build/test_probecsv.exe build/test_resolve.exe build/test_gate.exe build/test_heartbeat.exe build/test_lockstep.exe build/test_consumers.exe build/smoke_host.exe
 
 test: $(TESTS) all
+	build/test_cpu_fix.exe "$(CPUEXE)"
+	build/test_consumers.exe "$(CPUEXE)" --history
 	build/test_overlay.exe
 	build/test_consumers.exe "$(EXE)"
 	build/test_resolve.exe "$(EXE)"

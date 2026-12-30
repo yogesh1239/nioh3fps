@@ -131,6 +131,14 @@ void consumer_probe_tick(int64_t now)
     __atomic_fetch_add(&ticks[s],1,__ATOMIC_RELAXED);
 }
 
+static void text_section(uint8_t *image,uintptr_t *ts,size_t *tn)
+{
+    IMAGE_NT_HEADERS64 *nt=(void *)(image+((IMAGE_DOS_HEADER *)image)->e_lfanew);
+    IMAGE_SECTION_HEADER *sec=IMAGE_FIRST_SECTION(nt); *ts=0; *tn=0;
+    for (unsigned i=0;i<nt->FileHeader.NumberOfSections;i++) if (!memcmp(sec[i].Name,".text",6)) {
+        *ts=(uintptr_t)image+sec[i].VirtualAddress; *tn=sec[i].Misc.VirtualSize;
+    }
+}
 static uintptr_t unique(uintptr_t text,size_t n,const char *pattern)
 {
     uintptr_t p=0;
@@ -281,7 +289,8 @@ typedef struct { const char *name,*pattern; unsigned offset,kind; } cf_patch;
 #define CF_PATCHES (sizeof cf_patches/sizeof *cf_patches)
 static cf_site direct_sites[CP_KNOWN],outer_sites[CF_OUTERS];
 static unsigned direct_count,outer_count;
-static cp_context fix_contexts[CF_PATCHES];
+static cp_context fix_contexts[CF_PATCHES],history,pace;
+extern void cf_history_leaf(void),pace_leaf(void);
 static void *x_tramp;
 int g_consumers_ready;
 static int site_order(const void *a,const void *b)
@@ -293,6 +302,11 @@ static int fix_armed(cf_tick tick)
 {
     /* TLS matches P1/P2 on re-entrant/overlapping native calls. */
     return g_consumers_ready && tick.armed && g_l3_tick && gate_tls_get()!=1;
+}
+int consumer_history_extra(void)
+{
+    cf_tick tick=consumer_fix_snapshot();
+    return fix_armed(tick) && tick.history_extra;
 }
 void consumer_menu_seen(void)
 {
@@ -345,16 +359,32 @@ float consumer_mid_factor(unsigned id)
     if (!clk || *(const int32_t *)(clk+g_resolved.actual_fps)!=120) return 1.0f;
     return id==4 ? 1.0f/tick.r : tick.r;
 }
+/* The game's own limiter: period = QPC frequency / fps, then `mov [rsp+0x30],rax`. */
+int pace_install(uint8_t *image,size_t size)
+{
+    static const char pattern[]="41 8B 4F 30 4D 8D 4F 10 48 8B 05 ?? ?? ?? ?? 4D 8D 57 08 4D 8B 27 4D 8D 47 28 "
+        "41 3B CE 48 8B 58 18 41 0F 42 CE 33 D2 89 8C 24 ?? ?? ?? ?? 48 8B C3 48 F7 F1 49 8D 57 2C 48 89 44 24 30";
+    uintptr_t ts; size_t tn; text_section(image,&ts,&tn);
+    pace.match=ts ? unique(ts,tn,pattern) : 0;
+    pace.site=pace.match ? pace.match+56 : 0;
+    pace.active=pace.match && place_mid_at(image,size,&pace,"frame limiter",0,(void *)pace_leaf);
+    return pace.active;
+}
 int consumer_fix_install(uint8_t *image,size_t size)
 {
     uintptr_t ts; size_t tn; unsigned char placed[CP_KNOWN]={0};
-    IMAGE_NT_HEADERS64 *nt=(void *)(image+((IMAGE_DOS_HEADER *)image)->e_lfanew);
-    IMAGE_SECTION_HEADER *sec=IMAGE_FIRST_SECTION(nt); ts=0; tn=0;
-    for (unsigned i=0;i<nt->FileHeader.NumberOfSections;i++) if (!memcmp(sec[i].Name,".text",6)) {
-        ts=(uintptr_t)image+sec[i].VirtualAddress; tn=sec[i].Misc.VirtualSize;
-    }
+    text_section(image,&ts,&tn);
     int ok=contexts[0].active && helper_ret && helper_frame;
     if (!ok) log_printf("STATUS: PASSIVE S2C-F core GetFps/helper (hook/frame dependency)");
+    if (!known[2] && ts) {
+        history.match=unique(ts,tn,cf_history.pattern);
+        if (history.match) {
+            history.site=history.match+cf_history.offset;
+            history.active=place_mid_at(image,size,&history,cf_history.name,0,(void *)cf_history_leaf);
+        }
+        log_printf("STATUS: %s S2C-F rare %s RVA=0x%llX",history.active ? "PLACED" : "PASSIVE",
+            cf_history.name,(unsigned long long)(history.site ? history.site-g_base : 0));
+    }
     direct_count=CP_KNOWN;
     for (unsigned i=0;i<CP_KNOWN;i++) {
         direct_sites[i]=(cf_site){known[i],i==37 || i==38 ? CF_DENY : CF_KNOWN,0,i};
@@ -368,7 +398,7 @@ int consumer_fix_install(uint8_t *image,size_t size)
             ok=0;
         }
         placed[i]=known[i]!=0;
-        if (direct_sites[i].policy<=CF_FLOAT) log_printf("STATUS: %s S2C-F %s %s ret=0x%llX policy=%u",
+        if (direct_sites[i].policy<=CF_FLOAT && (i!=2 || known[i])) log_printf("STATUS: %s S2C-F %s %s ret=0x%llX policy=%u",
             placed[i] ? "RESOLVED" : "PASSIVE",direct_sites[i].core ? "core" : "rare",name,
             (unsigned long long)(known[i] ? known[i]-g_base : 0),direct_sites[i].policy);
     }
@@ -413,11 +443,7 @@ int consumer_fix_install(uint8_t *image,size_t size)
 }
 void consumer_probe_install(uint8_t *image,size_t size)
 {
-    IMAGE_NT_HEADERS64 *nt=(void *)(image+((IMAGE_DOS_HEADER *)image)->e_lfanew);
-    IMAGE_SECTION_HEADER *sec=IMAGE_FIRST_SECTION(nt); uintptr_t ts=0; size_t tn=0;
-    for (unsigned i=0;i<nt->FileHeader.NumberOfSections;i++) if (!memcmp(sec[i].Name,".text",6)) {
-        ts=(uintptr_t)image+sec[i].VirtualAddress; tn=sec[i].Misc.VirtualSize;
-    }
+    uintptr_t ts; size_t tn; text_section(image,&ts,&tn);
     if (!ts || ts<(uintptr_t)image || ts-(uintptr_t)image>size || tn>size-(ts-(uintptr_t)image)) return;
     for (unsigned i=0;i<CP_ANCHORS;i++) {
         cp_context *c=&contexts[i]; int kind=cp_anchors[i].kind;
@@ -448,7 +474,7 @@ void consumer_probe_install(uint8_t *image,size_t size)
     for (unsigned i=0;i<CP_KNOWN;i++) {
         uintptr_t p=caller_return(ts,tn,cp_known_aobs[i],contexts[0].match);
         if (p) known[i]=p;
-        else log_printf("STATUS: PASSIVE P-G known site %u (AOB/call target)",i);
+        else if (i!=2) log_printf("STATUS: PASSIVE P-G known site %u (AOB/call target)",i);
     }
     for (unsigned i=0;i<CP_ANCHORS;i++) {
         cp_context *c=&contexts[i]; int kind=cp_anchors[i].kind;

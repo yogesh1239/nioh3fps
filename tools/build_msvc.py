@@ -21,12 +21,13 @@ SRC_COMMON = [
     'src/config.c', 'src/logring.c', 'src/trace.c', 'src/writer.c', 'src/probe.c',
     'src/crash.c', 'src/aob.c', 'src/sysinfo.c', 'src/resolve.c', 'src/gate.c',
     'src/heartbeat.c', 'src/lockstep.c', 'src/consumer_probe.c',
-    'src/consumer_math.c', 'src/overlay.c',
+    'src/consumer_math.c', 'src/overlay.c', 'src/cpu_fix.c',
 ]
 ASM_SRC = [
     'src/probe_thunk.S',
     'src/heartbeat_leaf.S',
     'src/consumer_thunk.S',
+    'src/cpu_walk.S',
 ]
 MH_SRC = [
     'third_party/minhook/src/buffer.c',

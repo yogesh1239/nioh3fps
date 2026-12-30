@@ -50,6 +50,15 @@ static const cf_outer cf_outers[] = {
     {"outer 23adaa5", "E8 ?? ?? ?? ?? F3 0F 59 C3 F3 0F 59 05 ?? ?? ?? ?? F3 48 0F 2C C0 89 44 24 48 E8 ?? ?? ?? ?? F3 0F 59 C3 48 8D 54 24 30 41 8B C9 44 89 44 24 30", CF_KNOWN, 0},
     {"outer 23adabf", "E8 ?? ?? ?? ?? F3 0F 59 C3 48 8D 54 24 30 41 8B C9 44 89 44 24 30", CF_KNOWN, 0},
 };
+/* New 0x12b619 equivalent: test 30 Hz, then 120 Hz, then write the ring.
+   Hook before the second test, outside the loop and after the 30 Hz branch. */
+static const cf_patch cf_history={
+    "history 12b619",
+    "E8 ?? ?? ?? ?? 84 C0 75 0E 4D 8B C5 E8 ?? ?? ?? ?? 84 C0 4D 0F 45 C4 "
+    "48 8B 4E 58 0F B6 46 70 F3 0F 11 0C 81 44 00 66 70 48 8B 46 60 "
+    "0F B6 56 70 48 2B C1 48 C1 F8 02 48 3B D0 1A C0 20 46 70 4D 2B C4 75 D3",
+    17,0
+};
 static const cf_patch cf_patches[] = {
     {"X leaf", "48 8B 05 ?? ?? ?? ?? 48 85 C0 74 09 F3 0F 10 80 ?? ?? 00 00 C3 0F 57 C0 C3", 0, 0},
     {"inline e7050d", "44 0F 28 E1 F3 45 0F 58 E5 F3 44 0F 11 A7 70 19 00 00 48 8B 3D ?? ?? ?? ??", 0, 1},

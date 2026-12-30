@@ -46,7 +46,7 @@ static scen sc_spike(const char *nm, double v)
 
 typedef struct { const char *name; factor_cfg c; } cfgdef;
 
-static factor_cfg base_cfg(void) { factor_cfg c = { TM_RAW, 8, 0.2, 0.5, 2.0, 0 }; return c; }
+static factor_cfg base_cfg(void) { factor_cfg c = { TM_RAW, 8, 0.2, 0.5, 2.0, 0, 0 }; return c; }
 
 static void run_scenario(const scen *s, const factor_cfg *c, const char *cname)
 {

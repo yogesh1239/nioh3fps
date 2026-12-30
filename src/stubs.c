@@ -132,7 +132,7 @@ int stubs_build(const stubs_params *p, stubs_layout *o, char *err, size_t errlen
 /* Rebuild S2L bodies with decoded fields and native TLS re-entrancy guards.
    The original builder is retained for the S1 regression/unwind tests. */
 void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t eff, DWORD tls,
-               const volatile LONG *tls_failed)
+               const volatile LONG *tls_failed, int any_fps)
 {
     for (int k=0;k<2;k++) {
         uint8_t *s=p->alloc+(k ? 0x400 : 0x300); int n=0, ni=0, skip120=-1, skipgate[3],nskip=0;
@@ -142,7 +142,7 @@ void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t ef
         else {
             EMIT("\xF3\x0F\x10\x3D",4); put32(s+n,rel(s+n+4,o->c60)); n+=4;
             EMIT("\xF3\x48\x0F\x2A\xC0",5); EMIT("\xF3\x0F\x5E\xF8",4);
-            EMIT("\x83\xF8\x78",3); EMIT("\x75\0",2); skip120=n-1;
+            if (!any_fps) { EMIT("\x83\xF8\x78",3); EMIT("\x75\0",2); skip120=n-1; }
         }
         if (tls==TLS_OUT_OF_INDEXES || !tls_failed) {
             EMIT("\xEB\0",2); skipgate[nskip++]=n-1;
@@ -161,8 +161,8 @@ void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t ef
         EMIT(k ? "\xF3\x0F\x59\x3D" : "\xF3\x0F\x59\x15",4);
         put32(s+n,rel(s+n+4,k ? o->r2 : o->r1)); n+=4;
         for (int j=0;j<nskip;j++) s[skipgate[j]]=(uint8_t)(n-skipgate[j]-1);
-        if (k) s[skip120]=(uint8_t)(n-skip120-1);
-        else { EMIT("\xF3\x0F\x11\x97",4); put32(s+n,(int32_t)eff); n+=4; }
+        if (skip120>=0) s[skip120]=(uint8_t)(n-skip120-1);
+        if (!k) { EMIT("\xF3\x0F\x11\x97",4); put32(s+n,(int32_t)eff); n+=4; }
         EMIT("\x48\xB8",2); put64(s+n,k ? p->p2_return : p->p1_return); n+=8;
         EMIT("\xFF\xE0",2);
         if (k) { o->p2_stub=s; o->p2_ninsn=ni; } else { o->p1_stub=s; o->p1_ninsn=ni; }

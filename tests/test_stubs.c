@@ -89,7 +89,7 @@ int main(int argc,char **argv)
     printf("TLS slot %lu\n",(unsigned long)tls);
     VirtualProtect(alloc,STUB_PAGE,PAGE_READWRITE,&old);
     volatile LONG tls_failed=0;
-    stubs_s2l(&sp,&L,0x728,0x724,tls,&tls_failed);
+    stubs_s2l(&sp,&L,0x728,0x724,tls,&tls_failed,0);
     VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
     for (int k=0;k<2;k++) {
         const uint8_t *code=k ? L.p2_stub : L.p1_stub;
@@ -129,6 +129,15 @@ int main(int argc,char **argv)
         float p1=run_p1(L.p1_stub,obj),p2=run_p2(L.p2_stub,120);
         *(void *volatile *)&teb->TlsExpansionSlots=saved;
         CHECK(p1==1 && p2==0.5f,"uninitialised expansion array retains native math");
+    }
+    /* MaxFPS: the tick after a switch to 60 must also be able to take less than 1/60 s. */
+    VirtualProtect(alloc,STUB_PAGE,PAGE_READWRITE,&old);
+    stubs_s2l(&sp,&L,0x728,0x724,tls,&tls_failed,1);
+    VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
+    FlushInstructionCache(GetCurrentProcess(),alloc,STUB_PAGE);
+    for (int guard=0;guard<2;guard++) for (unsigned j=0;j<sizeof fpss/sizeof *fpss;j++) {
+        TlsSetValue(tls,(void *)(uintptr_t)guard); *L.r2=.25f;
+        CHECK(run_p2(L.p2_stub,fpss[j])==60.0f/(float)fpss[j]*(guard ? 1 : .25f),"any-rate P2 fps=%d in_gate=%d",fpss[j],guard);
     }
     TlsSetValue(tls,NULL); TlsFree(tls);
     for (unsigned i=0;i<nowned;i++) TlsFree(owned[i]);

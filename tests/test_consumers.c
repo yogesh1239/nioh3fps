@@ -18,6 +18,8 @@ void log_printf(const char *fmt,...)
 volatile LONG g_toggle=1,g_l3_tick;
 static unsigned menu_calls;
 void lockstep_menu_seen(void) { menu_calls++; }
+static int64_t period_seen;
+int64_t lockstep_period(int64_t native) { period_seen=native; return native/2+0x100000000; }
 static int test_tls;
 int gate_tls_get(void) { return test_tls; }
 uintptr_t g_clock_global;
@@ -46,6 +48,47 @@ void cf_test_menu5(void),cf_test_menu6(void);
 #define MENU_MID_TEST(n) __asm__(".text\n.globl cf_test_menu" #n "\n.seh_proc cf_test_menu" #n "\ncf_test_menu" #n ":\n.seh_endprologue\ncall cf_menu_leaf\n.byte 0xe9\n.long recorder-.-4\n.space 15\n.long " #n "\n.seh_endproc\n");
 MENU_MID_TEST(5)
 MENU_MID_TEST(6)
+void cf_test_history(void);
+__asm__(".text\n.globl cf_test_history\n.seh_proc cf_test_history\ncf_test_history:\n.seh_endprologue\n"
+        "call cf_history_leaf\n.byte 0xe9\n.long recorder-.-4\n.seh_endproc\n");
+void cf_test_pace(void);
+__asm__(".text\n.globl cf_test_pace\n.seh_proc cf_test_pace\ncf_test_pace:\n.seh_endprologue\n"
+        "call pace_leaf\n.byte 0xe9\n.long recorder-.-4\n.seh_endproc\n");
+static void history_tests(void)
+{
+    g_consumers_ready=g_l3_tick=1;
+    consumer_fix_publish(1,0,0);
+    for (int fps=60;fps<=120;fps++) {
+        consumer_fix_publish(1,0,0);
+        int count=0,consistent=1;
+        for (int j=1;j<=fps;j++) {
+            consumer_fix_publish(120.0f/fps,j,1);
+            int extra=consumer_history_extra();
+            consistent &= extra==consumer_history_extra();
+            count+=1+extra;
+        }
+        CHECK(count==120 && consistent,"history samples at %d fps: %d",fps,count);
+    }
+    consumer_fix_publish(1,0,0);
+    int jitter_count=0;
+    for (int j=0;j<600;j++) {
+        consumer_fix_publish(j%6<3 ? 0.5f : 1.5f,j+1,1);
+        jitter_count+=1+consumer_history_extra();
+    }
+    CHECK(jitter_count==600,"clustered short/long frames: %d samples",jitter_count);
+    consumer_fix_publish(1,0,0);
+    consumer_fix_publish(2,1,1);
+    cf_tick old=consumer_fix_snapshot();
+    consumer_fix_publish(1,2,1);
+    CHECK(old.history_extra && !consumer_fix_snapshot().history_extra,"extra write belongs to the published tick");
+    consumer_fix_publish(2,3,1);
+    test_tls=1; CHECK(!consumer_history_extra(),"recursive history unchanged"); test_tls=0;
+    g_l3_tick=0; CHECK(!consumer_history_extra(),"unarmed history unchanged");
+    g_l3_tick=1;
+    consumer_fix_publish(1,2,0);
+    CHECK(!consumer_history_extra(),"disabled history unchanged");
+    g_l3_tick=g_consumers_ready=0;
+}
 static void fix_units(void)
 {
     uint8_t code[48]; memset(code,0xcc,sizeof code); code[0]=0xe8;
@@ -108,9 +151,9 @@ static void fix_units(void)
     hot=0; logged=0; for (int i=0;i<9;i++) logged|=cf_guard(&hot,6,0.5,1,0);
     CHECK(!logged && cf_guard(&hot,6,0.5,1,0),"guard uses elapsed seconds");
 }
-static void compare_unwind(uint8_t *img,size_t size,unsigned id)
+static void compare_unwind(uint8_t *img,size_t size,const cp_context *c,unsigned id)
 {
-    const cp_context *c=&fix_contexts[id]; uint8_t flat[512]; uint32_t frame;
+    uint8_t flat[512]; uint32_t frame;
     CHECK(unwind(img,size,c->site,flat,&frame),"flatten actual host unwind for fix %u",id);
     IMAGE_NT_HEADERS64 *nt=(void *)(img+((IMAGE_DOS_HEADER *)img)->e_lfanew);
     IMAGE_DATA_DIRECTORY d=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
@@ -177,6 +220,24 @@ static void fix_thunks(void)
         g_l3_tick=1; test_tls=1;
         CHECK(transparent("reentrant fix helper",entries[i],0x12345678),"TLS reentrant native exact %u/%u",i,alignment); test_tls=0;
     }
+    for (unsigned alignment=0;alignment<2;alignment++) for (unsigned mode=0;mode<4;mode++) {
+        g_misalign=(uint8_t)alignment; g_l3_tick=mode!=3;
+        consumer_fix_publish(1,0,0);
+        consumer_fix_publish(mode==2 ? 1 : 2,1,1);
+        fill_in(0x12345678);
+        g_in.g[0]=(g_in.g[0]&~255ull)|(mode!=0);
+        g_entry=cf_test_history; run_harness();
+        if (mode==1) g_in.g[0]&=~255ull;
+        CHECK(!memcmp(&g_in,&g_out,sizeof g_in) && g_flags_in==g_flags_out,
+              "history changes only AL on extra 120-mode write %u/%u",alignment,mode);
+    }
+    for (unsigned alignment=0;alignment<2;alignment++) {
+        g_misalign=(uint8_t)alignment; fill_in(0x12345678); g_in.g[0]=83333; g_entry=cf_test_pace; run_harness();
+        CHECK(period_seen==83333 && g_out.g[0]==83333/2+0x100000000,"limiter hook passes and replaces all of RAX");
+        g_in.g[0]=g_out.g[0];
+        CHECK(!memcmp(&g_in,&g_out,sizeof g_in) && g_flags_in==g_flags_out,"limiter hook changes only RAX %u",alignment);
+    }
+    g_l3_tick=1;
     void *menu_thunks[]={cf_test_menu5,cf_test_menu6};
     for (unsigned alignment=0;alignment<2;alignment++) for (unsigned i=0;i<2;i++) {
         g_misalign=(uint8_t)alignment; g_tf=0; unsigned before=menu_calls;
@@ -283,7 +344,7 @@ static void thunk_tests(void)
         CHECK(g_flags_in==g_flags_out,"mid helper preserves branch flags %u",alignment);
     }
 }
-static void image_tests(const char *path)
+static void image_tests(const char *path,int history_only)
 {
     FILE *f=fopen(path,"rb"); CHECK(f!=NULL,"open static executable"); if (!f) return;
     fseek(f,0,SEEK_END); size_t n=(size_t)ftell(f); rewind(f); uint8_t *file=malloc(n);
@@ -300,7 +361,20 @@ static void image_tests(const char *path)
     CHECK(consumer_fix_install(img,size),"all S2C-F core hooks placed (disabled)");
     CHECK(g_consumers_ready,"consumer core readiness");
     for (unsigned j=0;j<CF_PATCHES;j++) CHECK(fix_contexts[j].active,"place fix %s",cf_patches[j].name);
-    for (unsigned j=1;j<CF_PATCHES;j++) compare_unwind(img,size,j);
+    for (unsigned j=1;j<CF_PATCHES;j++) compare_unwind(img,size,&fix_contexts[j],j);
+    CHECK(pace_install(img,size) && pace.site>g_resolved.hook[A_FRAME] && pace.site<g_resolved.hook[A_FRAME]+0x600,
+          "limiter hook placed inside the frame function");
+    if (pace.active) compare_unwind(img,size,&pace,CF_PATCHES+1);
+    if (history_only) {
+        CHECK(!known[2],"no legacy correction on new build");
+        CHECK(history.active && history.site,"replacement history hook installed");
+        CHECK(history.site==g_base+0x5a8170 || history.site==g_base+0x5a7320,
+              "history mode test at verified site");
+        if (history.active) compare_unwind(img,size,&history,CF_PATCHES);
+        MH_Uninitialize(); free(file); VirtualFree(img,0,MEM_RELEASE);
+        return;
+    }
+    CHECK(!history.active && known[2]==g_base+0x12b619,"legacy correction only");
     CHECK(direct_count==CP_KNOWN && outer_count==CF_OUTERS,"complete sorted site tables");
     for (unsigned j=0;j<CF_OUTERS;j++) CHECK(outer_sites[j].ret!=0,"outer caller uniquely resolved %u",j);
     for (unsigned j=0;j<sizeof cf_directs/sizeof *cf_directs;j++) {
@@ -412,15 +486,16 @@ static void record_only_tests(void)
 }
 int main(int argc,char **argv)
 {
-    if (argc!=2) return 2;
+    if (argc!=2 && !(argc==3 && !strcmp(argv[2],"--history"))) return 2;
     unit_tests();
     fix_units();
+    history_tests();
     printf("consumer units complete (%d checks)\n",g_checks); fflush(stdout);
     PVOID handler=AddVectoredExceptionHandler(1,veh); thunk_tests(); RemoveVectoredExceptionHandler(handler);
     printf("consumer thunks complete\n"); fflush(stdout);
     fix_thunks();
     record_only_tests();
-    image_tests(argv[1]);
+    image_tests(argv[1],argc==3);
     printf("%d checks, %d failures\nTEST_CONSUMERS: %s\n",g_checks,g_fail,g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

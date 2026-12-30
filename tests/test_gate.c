@@ -14,7 +14,7 @@ static void event_fn(void *p,int begin,uint64_t seq,int64_t now,int64_t waited,i
 static void warm(gate_state *s,gate_input *i,gate_io *io,fake *f)
 {
     gate_result o; gate_init(s); memset(f,0,sizeof *f); f->advance=100;
-    *i=(gate_input){1,1,0,1,7,7,100000,120000,1333,0,0};
+    *i=(gate_input){1,1,0,1,7,7,100000,120000,1333,0,0,0};
     *io=(gate_io){f,clock_fn,seq_fn,help_fn,event_fn};
     for (int j=0;j<=240;j++) { i->now=f->now=100000+j*1000; f->seq++; gate_run(s,i,io,&o); }
     CHECK(o.armed && !o.waited && s->baseline_ok); /* first armed tick bootstraps */
@@ -62,7 +62,7 @@ int main(void)
     warm(&s,&i,&io,&f); i.conditions=0; gate_run(&s,&i,&io,&o); CHECK(!o.armed);
     /* Factor clock taken after gate: 8.333ms native work + 2.5ms wait. */
     warm(&s,&i,&io,&f);
-    factor_state fs; factor_out fo; factor_cfg cfg={TM_RAW,8,.2,.5,2,0}; factor_init(&fs);
+    factor_state fs; factor_out fo; factor_cfg cfg={TM_RAW,8,.2,.5,2,0,0}; factor_init(&fs);
     factor_update(&fs,&cfg,f.now,i.qpf,120,1,&fo);
     i.now=f.now+=1000; f.arrival=f.now+300; f.burst=1;
     gate_run(&s,&i,&io,&o);
@@ -72,8 +72,33 @@ int main(void)
     CHECK(fabs(fs.time_lost-10000.0/120000+2.0/120)<1e-12);
     factor_update(&fs,&cfg,f.now+=100,i.qpf,120,1,&fo);
     CHECK(fabs(fs.time_gained-(.5/120-100.0/120000))<1e-10);
+    /* A 240 median gives a 10.4 ms budget; the floor makes it 20.8 ms, still capped at 50. */
+    for (int k=0;k<3;k++) {
+        warm(&s,&i,&io,&f);
+        i.median_interval=k==2 ? 120000 : 500; i.min_budget=k ? 2500 : 0; i.now=f.now+=500;
+        gate_run(&s,&i,&io,&o); CHECK(o.timeout && o.wait_qpc==(k==0 ? 1300 : k==1 ? 2500 : 6000));
+    }
+    i.median_interval=0; gate_run(&s,&i,&io,&o); CHECK(!o.armed); /* no median still disarms */
+    i.min_budget=0;
+    /* Uncapped Raw: time given early by the lower limit is taken back. */
+    cfg.uncapped=1; factor_init(&fs); double given=0; int64_t begin=f.now;
+    factor_update(&fs,&cfg,f.now,i.qpf,120,1,&fo);
+    for (int j=0;j<1000;j++) {
+        given+=factor_update(&fs,&cfg,f.now+=j%2 ? 200 : 820,i.qpf,120,1,&fo);
+        CHECK(fs.r>=.5f && given*1000-(double)(f.now-begin)<=300.01);
+    }
+    CHECK(fabs(given*1000-(double)(f.now-begin))<301 && fs.time_gained==0);
+    /* After a shortened wait an unarmed tick gets real time, never more than 1/fps. */
+    const struct { int step,fps; float want; } tail[]={{500,120,.5f},{1000,120,1},{5000,120,1},{500,60,.25f},{0,120,.1f}};
+    for (unsigned k=0;k<sizeof tail/sizeof *tail;k++) for (int on=0;on<2;on++) {
+        factor_init(&fs); factor_update(&fs,&cfg,f.now,i.qpf,120,1,&fo); factor_update(&fs,&cfg,f.now+=1000,i.qpf,120,1,&fo);
+        fs.short_wait=on;
+        float r=factor_update(&fs,&cfg,f.now+=tail[k].step,i.qpf,tail[k].fps,0,&fo);
+        CHECK(fabs(r-(on ? tail[k].want : 1))<1e-6);
+    }
+    cfg.uncapped=0;
     /* By default a lower native rate must never arm, even with healthy heartbeats/pairs. */
-    gate_init(&s); i=(gate_input){1,1,0,1,7,7,100000,120000,1000,0,0};
+    gate_init(&s); i=(gate_input){1,1,0,1,7,7,100000,120000,1000,0,0,0};
     for (int j=0;j<300;j++) { i.now=f.now=100000+j*1500; f.seq++; gate_run(&s,&i,&io,&o); }
     CHECK(!o.armed && !s.baseline_ok && !s.waits);
     i.allow_slow_start=1;
@@ -89,7 +114,7 @@ int main(void)
     /* Pairing validation, rather than a duplicate H2 count, invalidates the
        complete baseline window for both missing and extra H2 calls. */
     for (int bad=0;bad<=2;bad+=2) {
-        gate_init(&s); i=(gate_input){1,1,0,1,7,7,100000,120000,1000,0,0};
+        gate_init(&s); i=(gate_input){1,1,0,1,7,7,100000,120000,1000,0,0,0};
         for (int j=0;j<240;j++) { i.now=f.now=100000+j*1000; f.seq++; gate_run(&s,&i,&io,&o); }
         i.previous_h2=bad; i.now=f.now+=1000; gate_run(&s,&i,&io,&o);
         CHECK(!o.armed && !s.baseline_ok && !s.baseline_start);

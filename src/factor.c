@@ -44,6 +44,7 @@ float factor_update(factor_state *s, const factor_cfg *c, int64_t now, int64_t q
     int first = (s->qpc_prev == 0);
     double dt = first ? 0.0 : (double)(now - s->qpc_prev) / (double)qpf;
     int reset, hitch, changed, was_nan;
+    double before = s->debt, raw_owed = dt + before; /* Raw debt is 0 unless uncapped */
 
     s->qpc_prev = now;
     if (first) f |= FF_FIRST;
@@ -52,7 +53,7 @@ float factor_update(factor_state *s, const factor_cfg *c, int64_t now, int64_t q
     if (fps != 120) f |= FF_FPSNOT120;
     if (!first && dt <= 0.0) f |= FF_DTNONPOS;
     reset = (f & (FF_FIRST | FF_TOGGLE | FF_FPSCHG | FF_FPSNOT120 | FF_DTNONPOS)) != 0;
-    hitch = !reset && c->scale_max > 1.0 && dt >= c->scale_max / (double)fps;
+    hitch = !reset && c->scale_max > 1.0 && (c->mode == TM_RAW ? raw_owed : dt) >= c->scale_max / (double)fps;
     s->prev_fps = fps;
     s->prev_enabled = enabled;
     if (reset) f |= FF_RESET;
@@ -62,11 +63,16 @@ float factor_update(factor_state *s, const factor_cfg *c, int64_t now, int64_t q
     if (!enabled || c->safe_mode || reset) {
         hist_clear(s); s->debt = 0.0; s->r = 1.0f;
         f |= FF_PASS;
+        /* The game's own step of 1/fps is only right after its own full wait. */
+        if (s->short_wait && raw_owed * fps < 1.0) s->r = raw_owed * fps > 0.1 ? (float)(raw_owed * fps) : 0.1f;
     } else if (hitch) {
         hist_clear(s); s->debt = 0.0; s->r = (float)c->scale_max;
         f |= FF_HITCH;
     } else if (c->mode == TM_RAW) {
-        s->r = factor_clampnan(c, dt * (double)fps, &changed, &was_nan);
+        s->r = factor_clampnan(c, raw_owed * (double)fps, &changed, &was_nan);
+        /* Time given early by scale_min is taken back from the next ticks. */
+        double left = raw_owed - (double)s->r / (double)fps;
+        s->debt = c->uncapped && left < 0 ? left : 0.0;
         if (changed) f |= FF_CLAMP;
         if (was_nan) f |= FF_NAN;
     } else {
@@ -93,7 +99,7 @@ float factor_update(factor_state *s, const factor_cfg *c, int64_t now, int64_t q
     /* v8 M5: Raw clamps/hitches are intentionally dropped, and now accounted.
        Reset/passthrough intervals are excluded, as in the v7 accuracy check. */
     if (enabled && !c->safe_mode && !reset && (hitch || (c->mode==TM_RAW && (f&FF_CLAMP)))) {
-        double delta=dt-(double)s->r/(double)fps;
+        double delta=dt+before-s->debt-(double)s->r/(double)fps;
         if (delta>0) s->time_lost+=delta;
         else s->time_gained-=delta;
     }

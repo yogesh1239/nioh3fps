@@ -217,7 +217,7 @@ int main(int argc, char **argv)
     for (unsigned t=0;t<sizeof slots/sizeof *slots;t++) {
         RtlDeleteFunctionTable(L.table);
         VirtualProtect(alloc,STUB_PAGE,PAGE_READWRITE,&old);
-        stubs_s2l(&sp,&L,0x628,0x624,slots[t],&tls_failed);
+        stubs_s2l(&sp,&L,0x628,0x624,slots[t],&tls_failed,0);
         VirtualProtect(alloc,STUB_PAGE,PAGE_EXECUTE_READ,&old);
         CHECK(RtlAddFunctionTable(L.table,L.count,(DWORD64)(uintptr_t)alloc),"register guarded stubs");
         for (int k=0;k<2;k++) {

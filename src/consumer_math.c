@@ -3,7 +3,7 @@
 #include <string.h>
 
 _Static_assert(sizeof(cf_tick)==16,"one atomic r/seq pair");
-static cf_tick published __attribute__((aligned(16)))={1,0,0,0};
+static cf_tick published __attribute__((aligned(16)))={.r=1};
 static uint32_t fraction(float r)
 {
     if (!(r>0) || r>1000) return 0;
@@ -13,12 +13,12 @@ static uint32_t fraction(float r)
 static int tick_cas(cf_tick *expected,cf_tick desired)
 {
     uint64_t lo,hi,newlo,newhi; unsigned char ok;
-    memcpy(&lo,expected,8); hi=expected->seq;
-    memcpy(&newlo,&desired,8); newhi=desired.seq;
+    memcpy(&lo,expected,8); memcpy(&hi,(char *)expected+8,8);
+    memcpy(&newlo,&desired,8); memcpy(&newhi,(char *)&desired+8,8);
     __asm__ volatile("lock cmpxchg16b %1; sete %0"
         : "=q"(ok), "+m"(published), "+a"(lo), "+d"(hi)
         : "b"(newlo), "c"(newhi) : "cc", "memory");
-    memcpy(expected,&lo,8); expected->seq=hi; return ok;
+    memcpy(expected,&lo,8); memcpy((char *)expected+8,&hi,8); return ok;
 }
 cf_tick consumer_fix_snapshot(void)
 {
@@ -26,7 +26,20 @@ cf_tick consumer_fix_snapshot(void)
 }
 void consumer_fix_publish(float r,uint64_t seq,int armed)
 {
-    cf_tick before=consumer_fix_snapshot(),after={r,0,armed!=0,seq};
+    /* H1 has one non-overlapping publisher. Share one decision across all
+       histories in a tick. The native loop always writes at least once. */
+    static double carry;
+    if (!armed || !(r>=0.5f && r<=2.0f)) carry=0;
+    else {
+        carry+=(double)r-1.0;
+        /* Keep up to 16 half-steps of credit (the high-rate gate window).
+           Bound recovery time if rendering stays just above 120 Hz. */
+        if (carry < -8.0) carry = -8.0;
+    }
+    int twice=carry>=0.5;
+    if (twice) carry-=1.0;
+
+    cf_tick before=consumer_fix_snapshot(),after={r,0,armed!=0,seq,twice};
     do {
         /* Diffuse the previous tick once, regardless of calls/actor count.
            The phase travels in the r/seq pair so a late reader cannot mix it. */

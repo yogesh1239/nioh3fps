@@ -52,6 +52,7 @@ void gate_run(gate_state *s, const gate_input *i, const gate_io *io, gate_result
     if (!was_armed) { s->last_seq=o->seq; o->reset=1; return; } /* bootstrap */
     if (o->seq==s->last_seq) {
         int64_t budget=i->median_interval*5/2;
+        if (budget>0 && budget<i->min_budget) budget=i->min_budget;
         if (budget>i->qpf/20) budget=i->qpf/20;
         if (budget<=0) { s->armed=0; o->armed=0; o->reset=1; return; }
         int64_t deadline=now+budget, start=now;

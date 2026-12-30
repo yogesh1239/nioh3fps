@@ -2,8 +2,8 @@
 #include "resolve.h"
 #include <string.h>
 int g_l2_ready;
-volatile LONG g_l3_tick, g_factor_epoch;
-volatile LONG64 g_sleep_polls, g_sleep_qpc;
+volatile LONG g_l3_tick, g_factor_epoch, g_short_wait;
+volatile LONG64 g_short_waits, g_sleep_polls, g_sleep_qpc;
 void *publish_tramp, *frame_tramp, *xell_tramp;
 uintptr_t g_xell_return;
 void (WINAPI *g_native_sleep)(DWORD);
@@ -41,6 +41,8 @@ typedef struct {
 } hb_candidate;
 static hb_candidate candidates[8], latched_health;
 static LONG64 seen_ovl_h1,seen_ovl_h2;
+static uint64_t beats[16];
+static unsigned beat_n;
 static void median_reset(void)
 {
     interval_n=interval_pos=0; first_beat=last_beat=0;
@@ -52,6 +54,7 @@ void lockstep_init(void)
     memset(&latched_health,0,sizeof latched_health);
     last_latched_beat=0;
     last_publish_warning=0;
+    beat_n=0; g_short_wait=0;
     InterlockedExchange64(&menu_qpc,0);
     hb_read=(uint64_t)__atomic_load_n(&g_hb_write,__ATOMIC_ACQUIRE);
     xell_read=(uint64_t)__atomic_load_n(&xell_write,__ATOMIC_ACQUIRE);
@@ -221,6 +224,22 @@ static int64_t heartbeat_median(void)
     if (!interval_n) return 0;
     return interval_n&1 ? sorted[interval_n/2] : (sorted[interval_n/2-1]+sorted[interval_n/2])/2;
 }
+/* MaxFPS: the interval test in lockstep_h1 would reject the raised rate itself.
+   Count selected beats per update instead; more than 1.5 means double presents. */
+static int double_presents(void)
+{
+    uint64_t seq=(uint64_t)__atomic_load_n(&g_render_seq,__ATOMIC_ACQUIRE), old=beats[beat_n%16];
+    beats[beat_n++%16]=seq;
+    return beat_n>16 && seq-old>24;
+}
+int64_t lockstep_period(int64_t native)
+{
+    /* Only a tick armed at its H1, in the frame paired with it, at the 120 rate. */
+    int raise=g_l3_tick && gate_tls_get()==2 && native==g_qpf/120;
+    InterlockedExchange(&g_short_wait,raise);
+    if (raise) InterlockedIncrement64(&g_short_waits);
+    return raise ? (g_qpf+g_cfg.max_fps-1)/g_cfg.max_fps : native;
+}
 static int64_t gate_clock(void *ctx) { (void)ctx; return qpc_now(); }
 static uint64_t gate_seq(void *ctx) { (void)ctx; return (uint64_t)__atomic_load_n(&g_render_seq,__ATOMIC_ACQUIRE); }
 static void gate_help(void *ctx) { ((void (*)(void *,uint8_t))g_resolved.help_jobs)(ctx,0); }
@@ -265,6 +284,8 @@ int lockstep_h1(uint8_t *clk,void *worker,DWORD tid)
     int64_t span=0;
     for (unsigned j=0;j<interval_n;j++) span+=intervals[j];
     int high_rate=interval_n==16 && median*125<g_qpf && span*125<16*g_qpf;
+    if (g_cfg.fc.uncapped && G.armed) high_rate=double_presents();
+    else beat_n=0;
     /* Revalidate after fast rendering, even if a hitch skews the next window. */
     if (high_rate) { G.baseline_start=0; G.baseline_ok=0; }
     in.allow_slow_start=g_cfg.allow_slow_start;
@@ -273,6 +294,7 @@ int lockstep_h1(uint8_t *clk,void *worker,DWORD tid)
     in.tid=tid; in.paired_tid=(uint32_t)ptid;
     in.previous_h2=last_update_tid()==(DWORD)ptid ? (int)pairs : 0;
     in.now=now; in.qpf=g_qpf; in.median_interval=median;
+    if (g_cfg.fc.uncapped) in.min_budget=g_qpf/48; /* 2.5 frames at 120, so short spikes are not timeouts */
     if (!gate_tls_set(1)) return 0;
     gate_run(&G,&in,&io,&out);
     if (out.online_edge>0) log_printf("ONLINE: gate disarmed (flag=%d)",in.online_flag);

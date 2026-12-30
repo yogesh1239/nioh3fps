@@ -16,6 +16,7 @@ typedef struct {
     int64_t now, qpf, median_interval;
     int32_t online_flag;
     int allow_slow_start;
+    int64_t min_budget; /* 0 = none */
 } gate_input;
 typedef struct {
     void *ctx;

@@ -57,4 +57,4 @@ int stubs_transform_unwind(const uint8_t *src, uint8_t *dst, size_t *len, char *
    (r1 = r2 = 1.0, c60 = 60.0, counters 0). Does not change protection. */
 int stubs_build(const stubs_params *p, stubs_layout *out, char *err, size_t errlen);
 void stubs_s2l(const stubs_params *p, stubs_layout *o, uint32_t req, uint32_t eff, DWORD tls,
-               const volatile LONG *tls_failed);
+               const volatile LONG *tls_failed, int any_fps); /* any_fps: P2 applies r2 below 120 too (MaxFPS) */

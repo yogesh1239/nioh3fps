@@ -70,6 +70,21 @@
 .elseif \id == -3
     call consumer_mid_factor
     movss %xmm0,24(%rsp)
+.elseif \id == -6
+    /* AL=1 selects one write at 120 Hz. Clear only that result for a
+       two-write tick. The following native TEST regenerates the flags. */
+    cmpb $1,120(%rbp)
+    jne 6f
+    call consumer_history_extra
+    testl %eax,%eax
+    jz 6f
+    movb $0,120(%rbp)
+6:
+.elseif \id == -7
+    /* RAX is the limiter period, about to be stored by the original. */
+    movq 120(%rbp),%rcx
+    call lockstep_period
+    movq %rax,120(%rbp)
 .elseif \id == -5
     call consumer_menu_seen
 .else
@@ -136,3 +151,5 @@ CP_THUNK cf_fps_entry,-2,unused
 CP_THUNK cf_mid_leaf,-3,unused
 CP_THUNK cf_x_entry,-4,unused
 CP_THUNK cf_menu_leaf,-5,unused
+CP_THUNK cf_history_leaf,-6,unused
+CP_THUNK pace_leaf,-7,unused
